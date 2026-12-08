@@ -4,10 +4,87 @@ import type { Env } from "./env";
 import { handleMcp } from "./mcp";
 import { resolveStaticToken } from "./static-tokens";
 import { purgeOldItems, purgeStaleJobs, purgeStalePickups } from "./store";
-import { staticConnectionId } from "./util";
+import { readBoundedBytes, staticConnectionId } from "./util";
 import { handleHuman } from "./ui";
 
 const DAY = 86400;
+
+/** The OAuth library parses these bodies without a size guard; cap them before it sees the request. */
+const OAUTH_BODY_MAX_BYTES = 16 * 1024;
+const BOUNDED_OAUTH_PATHS = new Set(["/oauth/token", "/oauth/register"]);
+
+/** Dynamic client registration limits (anonymous endpoint, every accepted client is stored in KV). */
+const REGISTRATION_LIMITS = { redirectUris: 5, redirectUriLength: 512, clientNameLength: 100 } as const;
+
+function invalidRegistration(description: string) {
+  return { code: "invalid_client_metadata", description, status: 400 };
+}
+
+export function checkRegistration(metadata: Record<string, unknown>): { code: string; description: string; status: number } | undefined {
+  const uris = metadata.redirect_uris;
+  if (Array.isArray(uris)) {
+    if (uris.length > REGISTRATION_LIMITS.redirectUris) return invalidRegistration(`At most ${REGISTRATION_LIMITS.redirectUris} redirect_uris are allowed`);
+    if (uris.some((u) => typeof u === "string" && u.length > REGISTRATION_LIMITS.redirectUriLength)) {
+      return invalidRegistration(`redirect_uris must be at most ${REGISTRATION_LIMITS.redirectUriLength} characters`);
+    }
+  }
+  const name = metadata.client_name;
+  if (typeof name === "string" && name.length > REGISTRATION_LIMITS.clientNameLength) {
+    return invalidRegistration(`client_name must be at most ${REGISTRATION_LIMITS.clientNameLength} characters`);
+  }
+  return undefined;
+}
+
+const DAILY_REGISTRATIONS = 50;
+
+function tooMany(retryAfter: number): Response {
+  return new Response(JSON.stringify({ error: "temporarily_unavailable", error_description: "Too many requests, try again later" }), {
+    status: 429,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": String(retryAfter) },
+  });
+}
+
+/** Global cap: every registration writes a KV key and Workers Free allows only 1,000 KV writes per day. */
+async function chargeRegistration(db: D1Database, now = Date.now()): Promise<boolean> {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const row = await db
+    .prepare("INSERT INTO registration_usage(day, count) VALUES(?1, 1) ON CONFLICT(day) DO UPDATE SET count = count + 1 WHERE registration_usage.count < ?2 RETURNING count")
+    .bind(day, DAILY_REGISTRATIONS)
+    .first();
+  if (!row) return false;
+  await db.prepare("DELETE FROM registration_usage WHERE day < date(?1, '-7 days')").bind(day).run();
+  return true;
+}
+
+function secondsUntilUtcMidnight(now: number): number {
+  const day = new Date(now).toISOString().slice(0, 10);
+  return Math.max(60, Math.ceil((Date.parse(`${day}T00:00:00Z`) + 86400000 - now) / 1000));
+}
+
+/** Per-IP limit via the Rate Limiting binding; fails open when the binding or the client IP is missing. */
+async function ipRateLimit(request: Request, env: Env, path: string): Promise<Response | null> {
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!env.OAUTH_RATE_LIMITER || !ip) return null;
+  try {
+    const { success } = await env.OAUTH_RATE_LIMITER.limit({ key: `${path}:${ip}` });
+    return success ? null : tooMany(60);
+  } catch {
+    return null;
+  }
+}
+
+async function boundedOAuthRequest(request: Request): Promise<Request | Response> {
+  const body = await readBoundedBytes(request, OAUTH_BODY_MAX_BYTES);
+  if (!body.ok) {
+    return new Response(JSON.stringify({ error: "invalid_request", error_description: "Request body too large" }), {
+      status: 413,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  }
+  const headers = new Headers(request.headers);
+  headers.delete("Content-Length");
+  return new Request(request.url, { method: request.method, headers, body: body.bytes });
+}
 
 /**
  * The OAuth provider needs absolute URLs, which depend on the deployment (PUBLIC_ORIGIN). It is
@@ -17,9 +94,21 @@ const providers = new Map<string, OAuthProvider<Env>>();
 
 function providerFor(origin: string): OAuthProvider<Env> {
   let provider = providers.get(origin);
-  if (provider) return provider;
+  if (!provider) {
+    provider = buildProvider(origin, null);
+    providers.set(origin, provider);
+  }
+  return provider;
+}
+
+/**
+ * The registration callback receives no env, so /oauth/register gets its own provider instance whose
+ * callback closes over that request's D1 binding (no shared mutable state). Everything the instances
+ * use (KV via env, the helpers via env.OAUTH_PROVIDER) comes from the request env, so they are equivalent.
+ */
+function buildProvider(origin: string, registrationDb: D1Database | null): OAuthProvider<Env> {
   const resource = `${origin}/mcp`;
-  provider = new OAuthProvider<Env>({
+  return new OAuthProvider<Env>({
     apiRoute: resource,
     // Only routes under /mcp reach this handler, and only with a valid bearer (OAuth or static).
     // Cloudflare Access headers are never consulted here.
@@ -53,12 +142,21 @@ function providerFor(origin: string): OAuthProvider<Env> {
       const label = await resolveStaticToken(env, token);
       return label ? { props: { connectionId: staticConnectionId(label), label }, audience: resource } : null;
     },
+    // Runs after the library's own validation and before the KV write: only registrations that would
+    // be stored are charged to the daily budget.
+    clientRegistrationCallback: async ({ clientMetadata }) => {
+      const rejected = checkRegistration(clientMetadata);
+      if (rejected) return rejected;
+      if (!registrationDb) return { code: "server_error", description: "Registration unavailable", status: 503 };
+      if (!(await chargeRegistration(registrationDb))) {
+        return { code: "temporarily_unavailable", description: "Daily registration limit reached", status: 429 };
+      }
+      return undefined;
+    },
     onError({ code, status, internal }) {
       console.warn(`oauth error ${status} ${code} ${internal.category}/${internal.reason}`);
     },
   });
-  providers.set(origin, provider);
-  return provider;
 }
 
 export default {
@@ -72,7 +170,24 @@ export default {
     if (new URL(request.url).origin !== origin) {
       return new Response("Misdirected Request", { status: 421, headers: { "Cache-Control": "no-store" } });
     }
-    return providerFor(origin).fetch(request, env, ctx);
+    let forwarded = request;
+    if (request.method === "POST" && BOUNDED_OAUTH_PATHS.has(new URL(request.url).pathname)) {
+      const path = new URL(request.url).pathname;
+      const limited = await ipRateLimit(request, env, path);
+      if (limited) return limited;
+      const bounded = await boundedOAuthRequest(request);
+      if (bounded instanceof Response) return bounded;
+      if (path === "/oauth/register") {
+        const response = await buildProvider(origin, env.DB).fetch(bounded, env, ctx);
+        if (response.status !== 429 || response.headers.has("Retry-After")) return response;
+        // The provider cannot set headers on a callback rejection; add Retry-After for the daily cap.
+        const headers = new Headers(response.headers);
+        headers.set("Retry-After", String(secondsUntilUtcMidnight(Date.now())));
+        return new Response(response.body, { status: 429, headers });
+      }
+      forwarded = bounded;
+    }
+    return providerFor(origin).fetch(forwarded, env, ctx);
   },
   /** Cron Trigger: retention for done/withdrawn items (see wrangler.jsonc "triggers"). */
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {

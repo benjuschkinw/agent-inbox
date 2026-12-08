@@ -66,6 +66,9 @@ Then, by hand:
 
 **Updating:** `git pull && npm ci && npx wrangler d1 migrations apply DB --remote && npx wrangler deploy`. Always apply
 migrations before deploying, otherwise new code meets an old schema and answers 500.
+`wrangler.jsonc` is yours and `npm run setup` keeps it, so compare it with `wrangler.example.jsonc` after a pull and
+copy new bindings by hand. Since the security update this means the `ratelimits` entry (`OAUTH_RATE_LIMITER`); without
+it the Worker runs but skips the per-IP limit.
 
 ## Connecting agents
 
@@ -120,6 +123,17 @@ and everything else works as before.
 
 Static token: `TOKEN=$(openssl rand -hex 32); printf %s "$TOKEN" | shasum -a 256`. Store the token in your password
 manager / CLI config, put only the hash into `STATIC_TOKEN_HASHES`. Use it as `Authorization: Bearer <token>`.
+A static token must carry at least 32 random bytes, e.g. `openssl rand -base64 32` (the hash is an unsalted SHA-256).
+
+## Disconnecting an agent
+
+`/inbox/connections` (Access-protected) lists all connections with their last pickup. "Trennen" on an OAuth connection
+(with confirmation checkbox) revokes all its grants, withdraws its open questions, clears its jobs and deletes the
+connection; already issued access tokens stop working immediately because `/mcp` requires the connection to exist.
+Static-token connections have no button: remove their entry from `STATIC_TOKEN_HASHES` and set the secret again.
+If revoking fails partway the page says "Trennen unvollständig"; the connection stays and a retry revokes the remaining grants.
+Operator fallback if the UI is unavailable: delete the `connections` row in D1 (this alone cuts all OAuth access for that
+connection) and optionally the `grant:<connectionId>:*` keys in the `OAUTH_KV` namespace.
 
 ## Push-Benachrichtigungen
 
@@ -250,7 +264,8 @@ Steps (Zero Trust dashboard, Access controls, Applications, Add, Self-hosted):
 ## Notes and limits
 
 - Dynamic client registration (`/oauth/register`) is open by design (connectors need it). It only writes KV records
-  that expire; consider a Cloudflare rate-limit rule on that path.
+  that expire. Bodies on `/oauth/register` and `/oauth/token` are capped at 16 KiB and registrations at 5 redirect URIs
+  (512 chars each) and a 100-char client name; Limits in the Worker (Cloudflare WAF rules need your own zone and do not apply on workers.dev): 50 registrations per UTC day globally (each writes a KV key; Workers Free allows 1,000 KV writes/day), and 20 requests/min per IP on both paths via the `OAUTH_RATE_LIMITER` Rate Limiting binding (429 + Retry-After; skipped if the binding is missing).
 - Limits: 64 KiB request body, question 500 / context 6000 / option 200 / recommendation 300 / recommendation_reason 500 / why 1000 / tag 60 / result 2000 chars,
   max 8 options, max 50 open-or-answered items per connection, max 200 new items per connection per rolling 24 hours
   (identical re-asks do not count). Answer form: 4000 characters.

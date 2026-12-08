@@ -29,6 +29,8 @@
   // Workers AI: Whisper speech-to-text for the voice button. Audio is only passed
   // through, never stored. Billed by audio minute against the free daily allocation (see README).
   "ai": { "binding": "AI" },
+  // Per-IP rate limit for /oauth/register and /oauth/token (see src/index.ts). Per Cloudflare location, approximate.
+  "ratelimits": [{ "name": "OAUTH_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }],
   "kv_namespaces": [
     {
       "binding": "OAUTH_KV",

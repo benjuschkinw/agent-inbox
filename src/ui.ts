@@ -9,6 +9,7 @@ import {
   answerItem,
   createConnection,
   deleteConnection,
+  disconnectConnection,
   getConnection,
   getItemsForHuman,
   labelExists,
@@ -22,7 +23,7 @@ import {
   type Job,
   type Status,
 } from "./store";
-import { isOAuthConnectionId, isValidLabel, newOAuthConnectionId, readBoundedText, slugifyLabel } from "./util";
+import { isOAuthConnectionId, isValidLabel, newOAuthConnectionId, readBoundedText, slugifyLabel, staticConnectionId } from "./util";
 import { LIMITS, isItemId, validateAnswerText, type JobState } from "./validate";
 
 /**
@@ -100,7 +101,7 @@ async function routeHuman(request: Request, env: Env): Promise<Response> {
     return redirect("/inbox", undefined, 302);
   }
   if (PUBLIC_PWA_PATHS.has(path)) return handlePublicPwa(request, path);
-  if (path !== "/inbox" && path !== "/inbox/answers" && path !== "/authorize" && !PWA_PATHS.has(path)) {
+  if (path !== "/inbox" && path !== "/inbox/answers" && path !== "/inbox/connections" && path !== "/inbox/connections/disconnect" && path !== "/authorize" && !PWA_PATHS.has(path)) {
     return errorPage(404, "Nicht gefunden.", null);
   }
 
@@ -113,6 +114,12 @@ async function routeHuman(request: Request, env: Env): Promise<Response> {
   }
   if (path === "/inbox/answers") {
     return request.method === "POST" ? postAnswers(request, env) : errorPage(405, "Methode nicht erlaubt.");
+  }
+  if (path === "/inbox/connections") {
+    return request.method === "GET" ? renderConnections(request, env, url) : errorPage(405, "Methode nicht erlaubt.");
+  }
+  if (path === "/inbox/connections/disconnect") {
+    return request.method === "POST" ? postDisconnect(request, env) : errorPage(405, "Methode nicht erlaubt.");
   }
   if (request.method === "GET") return getAuthorize(request, env);
   if (request.method === "POST") return postAuthorize(request, env);
@@ -403,7 +410,7 @@ ${renderFlash(url.searchParams)}
 ${content}
 <footer>
 ${pushBox}
-<p class="meta">Angemeldet als ${esc(email)} · <a href="/inbox?tab=${tab}">Aktualisieren</a></p>
+<p class="meta">Angemeldet als ${esc(email)} · <a href="/inbox?tab=${tab}">Aktualisieren</a> · <a href="/inbox/connections">Verbindungen</a></p>
 </footer>${scripts}`;
   return htmlResponse("Postfach", body, { extraHeaders: csrfCookieHeaders(csrf.setCookie), pwa: true, head: PWA_HEAD });
 }
@@ -502,6 +509,75 @@ async function postAnswers(request: Request, env: Env): Promise<Response> {
   const query = new URLSearchParams({ tab: parseTab(formString(form, "tab")) });
   for (const [key, value] of Object.entries(tally)) if (value > 0) query.set(key, String(value));
   return redirect(`/inbox?${query}`);
+}
+
+// ---------------------------------------------------------------- connections (list, disconnect)
+
+async function renderConnections(request: Request, env: Env, url: URL): Promise<Response> {
+  const [oauth, pickups] = await Promise.all([listConnections(env.DB), listPickups(env.DB)]);
+  const statics = [...staticLabels(env.STATIC_TOKEN_HASHES)].sort();
+  const csrf = issueCsrf(request);
+  const now = Date.now();
+  const last = (id: string): string => {
+    const picked = pickups.get(id);
+    return picked === undefined ? "noch nie abgeholt" : `zuletzt abgeholt ${esc(ago(now - picked))}`;
+  };
+  const oauthRows = oauth.map(
+    (c) => `<article>
+<h3>${esc(c.label)}</h3>
+<p class="meta">OAuth &middot; verbunden ${esc(formatTime(c.createdAt))} &middot; ${last(c.id)}</p>
+<form method="post" action="/inbox/connections/disconnect">
+<input type="hidden" name="csrf" value="${esc(csrf.token)}">
+<input type="hidden" name="id" value="${esc(c.id)}">
+<label><input type="checkbox" name="confirm" value="yes" required> Ja, „${esc(c.label)}“ trennen: Zugang widerrufen, offene Fragen zurückziehen, Status-Meldungen löschen.</label>
+<div class="sendbar"><button type="submit" class="secondary">Trennen</button></div>
+</form>
+</article>`,
+  );
+  const staticRows = statics.map(
+    (label) => `<article>
+<h3>${esc(label)}</h3>
+<p class="meta">Statischer Token &middot; ${last(staticConnectionId(label))}</p>
+<p class="meta">Wird nur über STATIC_TOKEN_HASHES entfernt (Eintrag löschen, Secret neu setzen).</p>
+</article>`,
+  );
+  const flash =
+    url.searchParams.get("disconnected") === "1"
+      ? `<p class="notice">Verbindung getrennt.${/^\d{1,3}$/.test(url.searchParams.get("wd") ?? "") && url.searchParams.get("wd") !== "0" ? ` ${esc(plural(Number(url.searchParams.get("wd")), "offene Frage wurde", "offene Fragen wurden"))} zurückgezogen.` : ""}</p>`
+      : "";
+  const body = `<h1>Verbindungen</h1>
+${flash}
+${oauthRows.length + staticRows.length === 0 ? '<p class="empty">Keine Verbindungen.</p>' : [...oauthRows, ...staticRows].join("\n")}
+<footer><p class="meta"><a href="/inbox">Zurück zum Postfach</a></p></footer>`;
+  return htmlResponse("Verbindungen", body, { extraHeaders: csrfCookieHeaders(csrf.setCookie) });
+}
+
+async function postDisconnect(request: Request, env: Env): Promise<Response> {
+  const parsed = await readForm(request, 2048);
+  if (!parsed.ok) return errorPage(parsed.reason === "too_large" ? 413 : 400, "Ungültige Anfrage.", "/inbox/connections");
+  const form = parsed.form;
+  if (checkCsrf(request, env, formString(form, "csrf"))) {
+    return errorPage(403, "Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte Seite neu laden.", "/inbox/connections");
+  }
+  const id = formString(form, "id");
+  if (!isOAuthConnectionId(id)) return errorPage(400, "Ungültige Verbindung.", "/inbox/connections");
+  if (formString(form, "confirm") !== "yes") return errorPage(400, "Bitte das Trennen ausdrücklich bestätigen.", "/inbox/connections");
+  if (!(await getConnection(env.DB, id))) return errorPage(404, "Verbindung nicht gefunden.", "/inbox/connections");
+
+  // Revoke every grant first; on a partial failure the row stays and a retry only finds the grants still left.
+  try {
+    let cursor: string | undefined;
+    do {
+      const page = await env.OAUTH_PROVIDER.listUserGrants(id, cursor ? { cursor } : undefined);
+      for (const grant of page.items) await env.OAUTH_PROVIDER.revokeGrant(grant.id, id);
+      cursor = page.cursor;
+    } while (cursor);
+  } catch (error) {
+    console.error("disconnect: revoking grants failed", error instanceof Error ? error.name : "error");
+    return errorPage(502, "Trennen unvollständig: Zugänge konnten nicht alle widerrufen werden. Bitte erneut versuchen.", "/inbox/connections");
+  }
+  const { withdrawn } = await disconnectConnection(env.DB, id);
+  return redirect(`/inbox/connections?disconnected=1&wd=${withdrawn}`);
 }
 
 // ---------------------------------------------------------------- OAuth consent

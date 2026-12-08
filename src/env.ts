@@ -9,6 +9,8 @@ export interface Env {
   OAUTH_KV: KVNamespace;
   /** Workers AI binding for the voice button. Optional: without it the button is not rendered and the route answers 503. */
   AI?: Ai;
+  /** Workers Rate Limiting binding (per IP) for /oauth/register and /oauth/token. Optional: without it limiting is skipped. */
+  OAUTH_RATE_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   /** Injected by the OAuth provider library into the default handler's env. */
   OAUTH_PROVIDER: OAuthHelpers;
 
