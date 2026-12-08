@@ -1,0 +1,27 @@
+{
+  "name": "agent-inbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run && node --test scripts/*.test.mjs",
+    "deploy:dry": "wrangler deploy --dry-run --outdir .wrangler/dry",
+    "types": "wrangler types",
+    "vapid": "node scripts/vapid.mjs"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.4",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.171.1"
+  },
+  "description": "A human-in-the-loop inbox for AI agents: agents ask via MCP, you answer on your phone.",
+  "license": "MIT"
+}

@@ -1,0 +1,272 @@
+# agent-inbox
+
+A human-in-the-loop inbox for AI agents. When an agent (ChatGPT, Claude, Claude Code, Codex, any MCP client) is blocked
+on a decision only you can make, it calls the MCP tool `ask`. You get a push notification on your phone, answer in a small
+web app (one tap on a suggested option, free text, or voice), and the agent picks the answer up with `check_answers`.
+
+- **One inbox for all your agents**, each as its own named connection (OAuth 2.1 consent, or a static token for CLIs).
+- **Questions that make sense on a phone**: context, "why I ask", options and a recommendation with its reason.
+- **Answer many at once**, park questions for later, see what each agent is running right now (`report_status`).
+- **Safe by design**: there is no answer tool, and every tool says an answer is information, never authorization to
+  send, delete, merge or deploy. The inbox sits behind Cloudflare Access *and* verifies the Access JWT itself.
+- **Runs on your own Cloudflare account**, on the free tiers at personal volume: one Worker, D1, KV, optional Workers AI
+  (speech-to-text). No third-party service sees your questions.
+
+The web app is in German (labels, push texts); the code and docs are in English.
+
+## How it works
+
+```
+agent --ask--> /mcp (Worker) --> D1 --> Web Push --> your phone --> /inbox (behind Cloudflare Access)
+agent <--check_answers-- /mcp <-- D1 <-- your answer
+```
+
+Tools: `ask`, `check_answers`, `mark_done`, `withdraw`, `report_status`, `clear_status`.
+
+| Path | Who | Auth |
+| --- | --- | --- |
+| `/mcp` | agents | OAuth 2.1 (DCR/CIMD, PKCE) or optional static bearer token |
+| `/.well-known/*`, `/oauth/token`, `/oauth/register` | agent connectors | public (OAuth protocol) |
+| `/inbox`, `/inbox/answers`, `/authorize` | you | Cloudflare Access, **verified again in the Worker** |
+
+Every item belongs to a *connection*. A connection has an internal id (stored in the OAuth grant, used for all data
+access) and a unique display label. On the consent screen you either create a **new** connection (the label must not
+belong to any existing connection or static token) or explicitly **take over an existing OAuth connection** from a
+list. Static-token connections (`static-<label>`) can never be taken over via OAuth. A connection sees and changes
+only its own items. Agent credentials never work on human routes; Access headers never grant MCP access.
+
+## Quickstart
+
+You need a Cloudflare account, Node.js 22 or newer, and Cloudflare Zero Trust (free plan; Cloudflare asks for a payment
+method when you activate it, even on the free plan).
+
+```sh
+git clone https://github.com/<you>/agent-inbox && cd agent-inbox
+npm ci
+npx wrangler login
+npm run setup            # optional: -- --name my-inbox --email you@example.com
+```
+
+`npm run setup` creates the D1 database and KV namespace, writes `wrangler.jsonc` (gitignored, so `git pull` never
+conflicts with your ids), applies the migrations, deploys, and stores `PUBLIC_ORIGIN`, `ACCESS_ALLOWED_EMAILS` and a
+fresh Web Push key pair as Worker secrets. Secret values are handed to wrangler on stdin and never printed. Set
+`CLOUDFLARE_ACCOUNT_ID` first to pin the account in `wrangler.jsonc`. Running it again is safe: existing resources and
+secrets are reused and kept (change a secret with `npx wrangler secret put NAME`).
+
+Then, by hand:
+
+1. **Protect the inbox** with a Cloudflare Access application ([Cloudflare Access setup](#cloudflare-access-setup)) and
+   store its two values: `npx wrangler secret put ACCESS_TEAM_DOMAIN` and `npx wrangler secret put ACCESS_AUD`.
+   Until then the inbox stays closed (it fails closed, it does not fall open).
+2. **Check:** `https://<host>/inbox` asks for the Access login; `curl -i https://<host>/mcp` returns 401 with a
+   `WWW-Authenticate` header.
+3. **Install the app on your phone:** open `/inbox`, add it to the home screen, tap "Benachrichtigungen einschalten"
+   ([details](#push-benachrichtigungen)).
+4. **Connect your agents** ([below](#connecting-agents)).
+
+**Updating:** `git pull && npm ci && npx wrangler d1 migrations apply DB --remote && npx wrangler deploy`. Always apply
+migrations before deploying, otherwise new code meets an old schema and answers 500.
+
+## Connecting agents
+
+Any MCP client that supports remote (streamable HTTP) servers with OAuth works: add `https://<host>/mcp` as a connector.
+The consent screen opens in your browser behind Access; there you name the connection (e.g. "chatgpt", "laptop-claude").
+
+- **Claude Code:** `claude mcp add --transport http inbox https://<host>/mcp`, then authenticate via `/mcp`.
+- **Clients without OAuth** (scripts, some CLIs): use a static token (see `STATIC_TOKEN_HASHES` below) as
+  `Authorization: Bearer <token>`.
+
+Agents behave as well as their instructions. The server sends its rules in the MCP `initialize` instructions and in
+every tool description (ask only when blocked on a decision about work you started, one decision per question, context
+that makes sense without the original chat, never for status updates). For scheduled agents it helps to repeat that in
+the task itself.
+
+## Local development
+
+```sh
+npm ci                      # .npmrc sets legacy-peer-deps (npm 10 crashes on the vitest peer set otherwise)
+cp .dev.vars.example .dev.vars   # edit; example values only
+npx wrangler d1 migrations apply DB --local -c wrangler.example.jsonc
+npx wrangler dev --port 8799 -c wrangler.example.jsonc   # set PUBLIC_ORIGIN=http://localhost:8799 to match
+npm run typecheck
+npm test                    # vitest + Workers runtime (Miniflare) and the setup script tests; no auth bypass in src/
+npm run deploy:dry -- -c wrangler.example.jsonc         # wrangler deploy --dry-run
+```
+
+On a clean clone there is no `wrangler.jsonc`, so pass `-c wrangler.example.jsonc` (placeholder ids, fine locally);
+once `npm run setup` has written your own `wrangler.jsonc`, drop the flag. Tests pick the template automatically.
+Do not copy the template to `wrangler.jsonc` yourself: setup refuses a config with placeholder ids.
+Locally there is no Cloudflare Access in front, so `/inbox` and `/authorize` return 401 (the Worker only trusts
+Access certificates). The tests cover these pages with a test key and a mocked certificate endpoint (`tests/helpers.ts`).
+
+## Configuration
+
+Nothing deployment-specific is committed. Set these as Worker secrets (`wrangler secret put NAME`) or in `.dev.vars`:
+
+| Name | Meaning |
+| --- | --- |
+| `PUBLIC_ORIGIN` | `https://<host>` (no path). Must be the hostname clients use. |
+| `ACCESS_TEAM_DOMAIN` | `<team>.cloudflareaccess.com` |
+| `ACCESS_AUD` | Audience tag of the Access application |
+| `ACCESS_ALLOWED_EMAILS` | Exact e-mail addresses, comma/space separated. Empty = nobody (fail closed). |
+| `STATIC_TOKEN_HASHES` | Optional JSON `{"label":"<sha256 hex of token>"}` for CLI agents. Invalid, short, placeholder or duplicate entries disable **all** static tokens. |
+| `MCP_ALLOWED_ORIGINS` | Optional. If set, `/mcp` requests with another `Origin` header get 403. |
+| `VAPID_PUBLIC_KEY` | Optional (Web Push). base64url of the raw 65-byte P-256 public key. |
+| `VAPID_PRIVATE_KEY` | Optional (Web Push). base64url of the 32-byte private scalar. Secret. |
+| `VAPID_SUBJECT` | Optional (Web Push). `mailto:you@example.com` or an `https:` URL; push services use it to reach you. |
+
+Push is enabled only when all three VAPID values are present and valid; otherwise the inbox says "nicht konfiguriert"
+and everything else works as before.
+
+Static token: `TOKEN=$(openssl rand -hex 32); printf %s "$TOKEN" | shasum -a 256`. Store the token in your password
+manager / CLI config, put only the hash into `STATIC_TOKEN_HASHES`. Use it as `Authorization: Bearer <token>`.
+
+## Push-Benachrichtigungen
+
+A new question (not an identical re-ask) sends a Web Push to every subscribed device: title "<connection label> fragt dich"
+("Dringend: <label> fragt dich" for `urgent` questions), body "Tippen zum Antworten.". The question text is deliberately not part of it (lock screen). Tapping opens `/inbox`
+at that item.
+
+1. `npm run setup` stores a key pair. By hand: `npm run vapid` prints the three values (nothing is stored); set them with
+   `npx wrangler secret put VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Never commit real keys. Changing the
+   keys later disconnects every subscribed device.
+2. iPhone (iOS 16.4 or newer): open `/inbox` in Safari, Share, "Zum Home-Bildschirm", open the new app icon, tap
+   "Benachrichtigungen einschalten" and allow. Push only works in the installed home-screen app, not in a Safari tab.
+   Desktop browsers work directly from the page.
+3. At most 10 devices; "ausschalten" removes the device. Subscriptions the push service reports as gone (404/410) are
+   deleted automatically.
+
+Implementation notes: RFC 8291 encryption and RFC 8292 VAPID are done with WebCrypto only (no dependency). The service
+worker (`/inbox/sw.js`, registration scope `/inbox/`) and the client script (`/inbox/push.js`) are served by the Worker
+behind Access, like the subscribe routes. The manifest (scope `/inbox`, start `/inbox`) and the generated icons live at
+`/app/manifest.webmanifest` and `/app/icon-{180,192,512}.png` and are **public by design** (no Access check): iOS and
+Chrome may fetch them without cookies and they contain nothing sensitive. Subscriptions are accepted only for https
+endpoints on known push services (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`,
+`*.notify.windows.com`, `*.push.apple.com`), because the Worker later fetches that URL. The inbox CSP adds only
+`script-src`, `worker-src`, `manifest-src`, `connect-src`, `img-src` (all `'self'`); there is still no inline script.
+
+## Spracheingabe (Voice-Button)
+
+Each open question has a "Sprechen" button next to the answer field: tap, speak, tap "Fertig" (auto-stop after 90 s).
+The browser records with `MediaRecorder`, posts the audio to `POST /inbox/transcribe`, the Worker transcribes it with
+Workers AI (`@cf/openai/whisper-large-v3-turbo`, language German) and the text is appended to that item's textarea. It
+never submits: you review/edit and press "Antworten senden" yourself. The button is hidden where `MediaRecorder` or
+`getUserMedia` is missing, and not rendered at all when the `AI` binding is absent (the route then answers 503).
+
+- Same protection as the push routes: Access owner check, Origin check and the double-submit CSRF token; only `audio/*`
+  bodies up to 3 MB (bounded read, 413 beyond), 25 s server timeout. It sits under `/inbox/`, so the existing Access
+  path `/inbox/*` covers it. The script is `/inbox/voice.js`.
+- Audio and transcript are **not stored or logged** (no D1, KV, R2, log lines): the audio only passes through memory.
+- `Permissions-Policy` allows `microphone=(self)` on the inbox page only (`()` everywhere else). The CSP is unchanged.
+- Daily budget: at most 200 transcriptions per UTC day, counted atomically in D1 (`voice_usage`: a date and a number,
+  nothing else) before the model is called; beyond that the route answers 429. Rows older than 30 days are pruned.
+- No secret needed. The `AI` binding is declared in `wrangler.jsonc`. Cost: Workers AI bills
+  Whisper per audio minute against the account's free daily allocation (10,000 Neurons/day); at personal volume
+  that should not be reached, but check the current Workers AI pricing page. Tests mock `env.AI` and never call Workers AI.
+- iPhone: only works in Safari or the installed home-screen app after allowing the microphone once.
+
+## Job status ("Läuft gerade")
+
+Agents report long-running or recurring work themselves, so you see what runs in parallel.
+
+- `report_status` `{job, title, state, schedule?, note?, next_run_at?}`: upsert by a stable `job` key (1-64 chars of
+  `A-Za-z0-9._-`). `state` is `running`, `ok`, `failed`, `waiting` or `paused`; `schedule` is free text (e.g. "täglich 7:00");
+  `next_run_at` is an ISO 8601 date-time with offset. Each call replaces the whole entry (omitted optional fields are cleared).
+  No push notification is sent. Agents call it at the start and end of each run (the MCP `initialize` instructions say so).
+- `clear_status` `{job}`: removes one of the caller's own jobs. A connection can only ever read, change or clear its own jobs.
+- Limits: 30 distinct jobs per connection (further new keys get a tool error until one is cleared), 600 reports per
+  connection and clock hour (counted in `job_report_usage`: numbers only). Jobs without a report for 30 days are deleted
+  by the daily Cron Trigger.
+- `/inbox` shows them under "Läuft gerade", grouped by connection label, with state badge, schedule, "zuletzt gemeldet
+  vor X", "nächster Lauf" and note. A job is marked **überfällig** when `next_run_at` is more than 1 hour in the past and
+  **keine Meldung seit X Tagen** when the last report is older than 2 days and no `next_run_at` is set. Failed and
+  overdue jobs sort first. The history of answered/closed questions is now collapsed in a `<details>` block.
+
+## Inbox: Sammel-Antworten, Später, Dashboard
+
+`ask` takes optional fields next to `question`, `context` (shown as "Was passiert ist"), `options` and `recommendation`:
+
+| Field | Meaning |
+| --- | --- |
+| `why` (max 1000) | "Warum ich frage" |
+| `recommendation_reason` (max 500) | reason for the recommendation; needs `recommendation`. Shown in the box "So würde ich antworten" |
+| `tag` (max 60) | short label, e.g. "Nordwerk · Erstgespräch" |
+| `urgent` (boolean) | only for real time pressure: sorts first, labelled "dringend", push title "Dringend: ..." (still no question text) |
+
+Identical re-asks stay idempotent. An `ask` without the new fields keeps the fingerprint it had before, so open items
+created earlier still deduplicate; any new field makes a different question.
+
+`/inbox` is one page with tabs (`?tab=offen|spaeter|laeuft|verlauf`, counts in each tab) and a dashboard header: number
+of open questions, per agent the open count and "zuletzt abgeholt vor X" (the last `check_answers` call of that connection,
+kept in `connection_pickups`; rows unused for 90 days are purged by the daily Cron Trigger).
+
+- **Bulk answering:** all questions of a tab are one form posting to `POST /inbox/answers` ("Antworten senden", sticky at the
+  bottom). Per question: option radios, free text, voice button. Untouched questions are skipped. "Alle Vorschläge
+  übernehmen" (JS, `/inbox/bulk.js`) selects the recommended option where the recommendation equals an option and nothing is
+  selected yet; it never submits. Everything is validated first (one bad item changes nothing); answers are then written by
+  conditional UPDATEs, so answers stay immutable and questions already answered or withdrawn are only reported in the
+  summary. At most 50 filled-in questions and 1 MiB per request. The old single-answer endpoint `/inbox/answer` is gone.
+- **Später:** the checkbox "Später" parks a question (`items.snoozed_at`); "Zurückholen" on the Später tab brings it back.
+  The status stays `open`, so agents are unaffected; `check_answers` marks such items with `snoozed: true`. A parked
+  question can still be answered. Parked questions are not counted in the header.
+
+## Manual deploy (instead of `npm run setup`)
+
+1. `cp wrangler.example.jsonc wrangler.jsonc`, then `npx wrangler d1 create agent-inbox` and
+   `npx wrangler kv namespace create agent-inbox-oauth`; put the printed ids into `wrangler.jsonc`.
+2. `npx wrangler d1 migrations apply DB --remote`, then `npx wrangler deploy` (until the secrets exist the Worker
+   answers 503, i.e. it is closed). It is served on `https://<name>.<your-subdomain>.workers.dev`; a custom domain also
+   works, then use that hostname everywhere.
+3. Set the secrets from the [Configuration](#configuration) table with `npx wrangler secret put NAME`.
+4. Continue with the manual steps of the [Quickstart](#quickstart).
+
+## Cloudflare Access setup
+
+Do **not** use the Worker-level "Cloudflare Access" switch (Worker settings, Domains & Routes): it protects the whole
+Worker, which would lock out `/mcp` and `/oauth/*`. Use a path-scoped self-hosted Access application instead. The
+Workers docs list "a specific hostname — can be `workers.dev`, a Custom Domain, or a path" as a target, and a hostname or
+path app takes precedence over Worker-level rules:
+<https://developers.cloudflare.com/workers/configuration/cloudflare-access/>. The docs show no explicit workers.dev path
+example, so check after setup that `/inbox` asks for the Access login and `/mcp` does not.
+
+- Self-hosted applications: <https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/>.
+- workers.dev keeps Browser Integrity Check on (it cannot be turned off there); unusual client User-Agents may be
+  blocked before the Worker runs: <https://developers.cloudflare.com/workers/configuration/routing/workers-dev/>.
+- Path/wildcard semantics (`host/alpha/*` does not cover `host/alpha`; child paths inherit parent rules; no query
+  strings): <https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/>.
+
+Steps (Zero Trust dashboard, Access controls, Applications, Add, Self-hosted):
+
+1. Destinations (all on your Worker hostname): `<host>/inbox`, `<host>/inbox/*`,
+   `<host>/authorize` (`<host>` = the workers.dev hostname). Do **not** protect `/mcp`, `/oauth/*`, `/.well-known/*`,
+   and not `/app/*`: the PWA manifest and icons there are public by design.
+2. Policy: Allow, include only your e-mail address(es).
+3. Copy the application's AUD tag and your team domain (`<team>.cloudflareaccess.com`) into the secrets.
+4. The Worker verifies `Cf-Access-Jwt-Assertion` itself (RS256 signature against
+   `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, issuer, audience, `exp`/`nbf`, e-mail allow-list), as
+   recommended in <https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/>.
+   If Access is misconfigured or bypassed, the inbox stays closed.
+
+## Notes and limits
+
+- Dynamic client registration (`/oauth/register`) is open by design (connectors need it). It only writes KV records
+  that expire; consider a Cloudflare rate-limit rule on that path.
+- Limits: 64 KiB request body, question 500 / context 6000 / option 200 / recommendation 300 / recommendation_reason 500 / why 1000 / tag 60 / result 2000 chars,
+  max 8 options, max 50 open-or-answered items per connection, max 200 new items per connection per rolling 24 hours
+  (identical re-asks do not count). Answer form: 4000 characters.
+- Retention: a daily Cron Trigger (`17 3 * * *`, see `wrangler.jsonc`) deletes done/withdrawn items older than 90 days
+  and jobs without a report for 30 days.
+  Open and answered items are never purged. KV records expire by TTL.
+- The Access JWKS is cached for 10 minutes, refreshed single-flight with exponential backoff, and never used when
+  older than 6 hours (the inbox then fails closed until the certs endpoint is reachable again).
+- `/authorize` deliberately omits a strict Cross-Origin-Opener-Policy so connector popups keep `window.opener`;
+  all other human pages send `same-origin`.
+
+## Contributing and security
+
+Issues and pull requests are welcome; CI runs the type check, all tests and a secret scan. Please report security
+problems privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
+
+## License
+
+[MIT](LICENSE)

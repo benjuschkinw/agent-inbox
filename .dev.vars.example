@@ -1,0 +1,14 @@
+# Copy to .dev.vars (gitignored) for `wrangler dev`. Example values only.
+PUBLIC_ORIGIN=http://localhost:8787
+ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
+ACCESS_AUD=application-audience-tag-from-access
+ACCESS_ALLOWED_EMAILS=you@example.com
+# JSON object: connection label -> SHA-256 (64 hex chars) of the static bearer token. Optional.
+# Generate: TOKEN=$(openssl rand -hex 32); printf %s "$TOKEN" | shasum -a 256
+STATIC_TOKEN_HASHES={"claude-code":"0000000000000000000000000000000000000000000000000000000000000000"}
+# Optional Web Push (all three or push stays off). Generate a pair with `npm run vapid`. Placeholders only.
+# VAPID_PUBLIC_KEY=base64url-65-byte-public-key
+# VAPID_PRIVATE_KEY=base64url-32-byte-private-key
+# VAPID_SUBJECT=mailto:you@example.com
+# Optional, comma-separated. If set, MCP requests carrying another Origin header get 403.
+# MCP_ALLOWED_ORIGINS=https://example.com

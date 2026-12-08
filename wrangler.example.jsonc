@@ -1,0 +1,41 @@
+// Template. `npm run setup` copies it to wrangler.jsonc (gitignored) and fills in name and resource ids.
+// Tests use this file directly when no wrangler.jsonc exists; the ids below are placeholders only.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agent-inbox",
+  // Optional but recommended: pin your account so a deploy can never land in another account you can reach.
+  // "account_id": "<your Cloudflare account id>",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  // global_fetch_strictly_public: required by the OAuth library for SSRF-safe
+  // Client ID Metadata Document fetches.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  // Served on its workers.dev hostname. A path-scoped self-hosted Access application
+  // protects /inbox, /inbox/* and /authorize there; /mcp, /oauth/* and /.well-known/*
+  // stay public (see README). Preview URLs stay off: they would bypass that application.
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // Retention only (purges done/withdrawn items older than 90 days). One cheap run per day.
+  "triggers": { "crons": ["17 3 * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agent-inbox",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Workers AI: Whisper speech-to-text for the voice button. Audio is only passed
+  // through, never stored. Billed by audio minute against the free daily allocation (see README).
+  "ai": { "binding": "AI" },
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      "id": "00000000000000000000000000000000"
+    }
+  ]
+  // Deployment-specific configuration (PUBLIC_ORIGIN, ACCESS_TEAM_DOMAIN, ACCESS_AUD,
+  // ACCESS_ALLOWED_EMAILS, STATIC_TOKEN_HASHES, optional MCP_ALLOWED_ORIGINS, VAPID_*) is NOT stored here.
+  // Set it as Worker secrets; see README and .dev.vars.example.
+}
