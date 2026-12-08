@@ -1,6 +1,6 @@
 import type { Env, ConnectionProps } from "./env";
-import { isConnectionId, isValidLabel, readBoundedText } from "./util";
-import { clearJob, createItem, listForConnection, markDone, recordPickup, reportJob, withdrawItem, type Item } from "./store";
+import { isConnectionId, isOAuthConnectionId, isValidLabel, readBoundedText } from "./util";
+import { clearJob, createItem, getConnection, listForConnection, markDone, recordPickup, reportJob, withdrawItem, type Item } from "./store";
 import { notifyNewItem } from "./push";
 import { JOB_STATES, LIMITS, validateAsk, validateClearStatus, validateMarkDone, validateNoArgs, validateReportStatus, validateWithdraw } from "./validate";
 
@@ -191,6 +191,9 @@ export async function handleMcp(
   props: unknown,
   waitUntil: (promise: Promise<unknown>) => void = () => {},
 ): Promise<Response> {
+  if (new URL(request.url).pathname !== "/mcp") {
+    return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
+  }
   if (request.method !== "POST") {
     return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
   }
@@ -204,6 +207,13 @@ export async function handleMcp(
 
   const connection = connectionFrom(props);
   if (!connection) return rpcError(null, -32603, "Connection has no valid identity", 403);
+
+  // Disconnecting deletes the connection row; that must cut access even for still-valid OAuth tokens.
+  if (isOAuthConnectionId(connection.connectionId) && !(await getConnection(env.DB, connection.connectionId))) {
+    const response = rpcError(null, -32600, "Connection has been disconnected", 401);
+    response.headers.set("WWW-Authenticate", 'Bearer error="invalid_token", error_description="The connection has been disconnected"');
+    return response;
+  }
 
   const contentType = (request.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase();
   if (contentType !== "application/json") return rpcError(null, -32600, "Content-Type must be application/json", 415);
@@ -264,7 +274,7 @@ export async function handleMcp(
       }
       const { name, arguments: args } = params as { name?: unknown; arguments?: unknown };
       if (typeof name !== "string") return rpcError(id, -32602, "Invalid params: name required");
-      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32602, `Unknown tool: ${name}`);
+      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32602, `Unknown tool: ${name.slice(0, 64)}`);
       return rpcResult(id, await callTool(env, connection, name, args, waitUntil));
     }
     default:

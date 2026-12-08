@@ -359,6 +359,21 @@ export async function deleteConnection(db: D1Database, id: string): Promise<void
   await db.prepare(`DELETE FROM connections WHERE id = ?1`).bind(id).run();
 }
 
+/**
+ * Owner-side disconnect of an OAuth connection (grants are revoked by the caller first): open items
+ * become withdrawn (same transition as the agent-side withdraw), jobs and the pickup marker go, and
+ * the connection row is deleted. One atomic batch. Answered/done items stay for the history.
+ */
+export async function disconnectConnection(db: D1Database, id: string, now = Date.now()): Promise<{ withdrawn: number }> {
+  const [withdrawn] = await db.batch([
+    db.prepare(`UPDATE items SET status = 'withdrawn', withdrawn_at = ?2 WHERE connection_id = ?1 AND status = 'open'`).bind(id, now),
+    db.prepare(`DELETE FROM jobs WHERE connection_id = ?1`).bind(id),
+    db.prepare(`DELETE FROM connection_pickups WHERE connection_id = ?1`).bind(id),
+    db.prepare(`DELETE FROM connections WHERE id = ?1`).bind(id),
+  ]);
+  return { withdrawn: withdrawn?.meta.changes ?? 0 };
+}
+
 // ---------------------------------------------------------------- jobs (report_status)
 
 export interface Job {
