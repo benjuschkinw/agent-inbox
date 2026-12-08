@@ -66,6 +66,9 @@ Then, by hand:
 
 **Updating:** `git pull && npm ci && npx wrangler d1 migrations apply DB --remote && npx wrangler deploy`. Always apply
 migrations before deploying, otherwise new code meets an old schema and answers 500.
+`wrangler.jsonc` is yours and `npm run setup` keeps it, so compare it with `wrangler.example.jsonc` after a pull and
+copy new bindings by hand. Since the security update this means the `ratelimits` entry (`OAUTH_RATE_LIMITER`); without
+it the Worker runs but skips the per-IP limit.
 
 ## Connecting agents
 
