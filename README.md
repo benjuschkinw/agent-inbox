@@ -6,8 +6,8 @@ When Claude Code, Codex, ChatGPT or any other MCP client is blocked on a decisio
 You get a push notification, answer in a phone-first inbox (one tap on a suggested option, free text, or voice), and
 the agent picks up your answer and carries on.
 
-<p align="center"><img src="docs/hero.png" width="760" alt="agent-inbox on desktop (light mode) and on a phone (dark mode): three open questions from claude-code, codex and chatgpt, a KPI strip and an urgent question card"></p>
-<p align="center"><sub>Demo data. The app follows your system's light or dark mode.</sub></p>
+<p align="center"><a href="launch/out/launch-16x9.mp4"><img src="launch/out/launch.gif" width="760" alt="Animated: codex calls the ask tool, a push notification arrives on a phone, the real question card opens, the recommended option is tapped and sent, and the agent's terminal shows answer received"></a></p>
+<p align="center"><sub>The 35-second launch video: <a href="launch/out/launch-16x9.mp4">16:9</a> · <a href="launch/out/launch-9x16.mp4">9:16</a>. Phone screens are the real UI with demo data.</sub></p>
 
 **Works with** Claude Code · Codex · ChatGPT (including scheduled tasks and Dots) · any MCP client that supports remote
 servers with OAuth, or a static token.
@@ -37,6 +37,9 @@ gives you one inbox, on your phone, to answer all of them.
 It is not a chat bridge or a desktop notifier. Agents send structured decisions (context, options, a recommendation),
 you answer them in a real inbox with push notifications and bulk answers, and each answer is available only to the
 connection that asked. It is built for people who run several agents at once.
+
+<p align="center"><img src="docs/hero.png" width="760" alt="agent-inbox on desktop (light mode) and on a phone (dark mode): three open questions from claude-code, codex and chatgpt, a KPI strip and an urgent question card"></p>
+<p align="center"><sub>Demo data. The app follows your system's light or dark mode.</sub></p>
 
 | Answering a question | Seeing what agents run |
 | --- | --- |

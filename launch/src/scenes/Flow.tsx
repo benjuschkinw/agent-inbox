@@ -1,0 +1,168 @@
+import React from "react";
+import { AbsoluteFill, Img, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { C, mono, sans } from "../theme";
+import { Backdrop, Glow, Line, Logo, Phone, Tap, Terminal, ease, rise, useLayout } from "../ui";
+
+// Real inbox UI, rendered at 2x from the Worker (see launch/README.md). Image px are 780 wide.
+const IMG_W = 780;
+const SCROLL_TO = 1110;
+const TAP_OPTION = { x: 390, y: 1747 };
+const TAP_SEND = { x: 211, y: 2729 };
+
+export const T = {
+  phoneIn: 110,
+  push: 180,
+  tapPush: 260,
+  scroll: [320, 400] as const,
+  tapOption: 420,
+  tapSend: 474,
+  received: 496,
+};
+
+const K: React.FC<{ k: string }> = ({ k }) => <span style={{ color: "#9fb0ff" }}>"{k}"</span>;
+const S: React.FC<{ s: string }> = ({ s }) => <span style={{ color: "#e8e9ee" }}>"{s}"</span>;
+const P: React.FC<{ children: React.ReactNode }> = ({ children }) => <span style={{ color: C.dim }}>{children}</span>;
+
+const lines = (): Line[] => {
+  const l: [React.ReactNode, string?][] = [
+    [<><span style={{ color: C.muted }}>codex ›</span> tools/call <span style={{ color: C.to }}>ask</span></>],
+    [<P>{"{"}</P>],
+    [<>  <K k="question" /><P>: </P><S s="Merge PR #214 although one flaky test is red?" /><P>,</P></>],
+    [<>  <K k="options" /><P>: [</P></>],
+    [<>    <S s="Merge and mark the test flaky" /><P>,</P></>],
+    [<>    <S s="Fix the test first" /><P>,</P></>],
+    [<>    <S s="Close the PR" /></>],
+    [<>  <P>],</P></>],
+    [<>  <K k="recommendation" /><P>: </P><S s="Merge and mark the test flaky" /><P>,</P></>],
+    [<>  <K k="urgent" /><P>: </P><span style={{ color: C.orange }}>true</span></>],
+    [<P>{"}"}</P>],
+  ];
+  return [
+    ...l.map(([text], i) => ({ text, at: 14 + i * 7 })),
+    { text: "… waiting for an answer", color: C.orange, at: 100, until: T.received },
+    { text: "✓ answer received", color: C.green, at: T.received },
+    { text: '  "Merge and mark the test flaky"', at: T.received + 14 },
+    { text: <><span style={{ color: C.muted }}>codex ›</span> marking the test flaky, merging #214</>, at: T.received + 34 },
+  ];
+};
+
+const STEPS = ["Agent asks", "Phone buzzes", "One tap", "Agent continues"];
+
+const Stepper: React.FC<{ active: number; size: number; compact?: boolean }> = ({ active, size, compact }) =>
+  compact ? (
+    <div style={{ fontFamily: mono, fontSize: size, textAlign: "center", color: C.fg }}>
+      <span style={{ color: C.to }}>{String(active + 1).padStart(2, "0")}</span>
+      <span style={{ color: C.dim }}> / 04 </span> {STEPS[active]}
+    </div>
+  ) : (
+    <div style={{ display: "flex", gap: size * 1.1, fontFamily: mono, fontSize: size, justifyContent: "center" }}>
+      {STEPS.map((s, i) => (
+        <div key={s} style={{ color: i === active ? C.fg : C.dim, display: "flex", alignItems: "center", gap: size * 0.45 }}>
+          <span style={{ color: i === active ? C.to : C.dim }}>{String(i + 1).padStart(2, "0")}</span>
+          {s}
+        </div>
+      ))}
+    </div>
+  );
+
+const LockScreen: React.FC<{ w: number }> = ({ w }) => {
+  const f = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const u = w / 390; // css px of a 390 px wide phone
+  const drop = rise(f, fps, T.push, 34);
+  return (
+    <AbsoluteFill style={{ background: `radial-gradient(120% 70% at 30% 0%, ${C.from}55, transparent 60%), radial-gradient(90% 60% at 100% 100%, ${C.to}44, transparent 60%), #05060a` }}>
+      <div style={{ position: "absolute", top: 70 * u, width: "100%", textAlign: "center", fontFamily: sans, color: "rgba(255,255,255,.92)" }}>
+        <div style={{ fontSize: 17 * u, fontWeight: 500, opacity: 0.8 }}>Thursday</div>
+        <div style={{ fontSize: 84 * u, fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.05 }}>4:12</div>
+      </div>
+      <div
+        style={{
+          position: "absolute",
+          left: 12 * u,
+          right: 12 * u,
+          top: 250 * u,
+          padding: 14 * u,
+          borderRadius: 22 * u,
+          background: "rgba(48,50,60,.72)",
+          backdropFilter: "blur(20px)",
+          boxShadow: "0 10px 40px rgba(0,0,0,.4)",
+          fontFamily: sans,
+          color: "#fff",
+          display: "flex",
+          gap: 11 * u,
+          opacity: drop,
+          transform: `translateY(${(1 - drop) * -40 * u}px) scale(${0.96 + 0.04 * drop})`,
+        }}
+      >
+        <div style={{ width: 38 * u, height: 38 * u, borderRadius: 9 * u, background: "#0b0d14", display: "grid", placeItems: "center", flex: "none" }}>
+          <Logo size={28 * u} />
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 15 * u, fontWeight: 600 }}>
+            <span>codex is asking you</span>
+            <span style={{ fontWeight: 400, opacity: 0.6, fontSize: 13 * u }}>now</span>
+          </div>
+          <div style={{ fontSize: 15 * u, lineHeight: 1.3, opacity: 0.9 }}>Merge PR #214 although one flaky test is red?</div>
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+/** What the phone screen shows over time. */
+const Screen: React.FC<{ w: number }> = ({ w }) => {
+  const f = useCurrentFrame();
+  const k = w / IMG_W;
+  const open = ease(f, T.tapPush + 6, T.tapPush + 36);
+  const scroll = ease(f, T.scroll[0], T.scroll[1], [0, SCROLL_TO]);
+  const tapped = f >= T.tapOption + 4;
+  const sent = ease(f, T.tapSend + 8, T.tapSend + 22);
+  const ty = (yImg: number) => (yImg - SCROLL_TO) * k;
+  return (
+    <AbsoluteFill>
+      <LockScreen w={w} />
+      <AbsoluteFill style={{ opacity: open, transform: `scale(${0.94 + 0.06 * open})`, background: "#000" }}>
+        <Img src={staticFile(tapped ? "ui/question-tapped.png" : "ui/question.png")} style={{ position: "absolute", width: w, top: -scroll * k }} />
+        <Img src={staticFile("ui/sent.png")} style={{ position: "absolute", width: w, top: 0, opacity: sent }} />
+      </AbsoluteFill>
+      <Tap x={w * 0.5} y={w * 0.78} at={T.tapPush} size={w * 0.18} />
+      <Tap x={TAP_OPTION.x * k} y={ty(TAP_OPTION.y)} at={T.tapOption} size={w * 0.18} />
+      <Tap x={TAP_SEND.x * k} y={ty(TAP_SEND.y)} at={T.tapSend} size={w * 0.18} />
+    </AbsoluteFill>
+  );
+};
+
+/** 11–22 s: the MCP `ask` call, the push, the real question card, a tap, and the agent carries on. */
+export const Flow: React.FC = () => {
+  const f = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const { vertical } = useLayout();
+  const active = f < T.push - 10 ? 0 : f < T.scroll[0] ? 1 : f < T.received ? 2 : 3;
+  const phoneIn = rise(f, fps, T.phoneIn, 50);
+  const w = vertical ? 540 : 400;
+  const frameW = w + Math.round(w * 0.035) * 2;
+  const term = vertical
+    ? { left: 60, top: 150, width: 960, font: 20 }
+    : { left: 100, top: 200, width: 1010, font: 23 };
+  const phone = vertical ? { left: (1080 - frameW) / 2, top: 690 } : { left: 1300, top: 125 };
+  return (
+    <AbsoluteFill>
+      <Backdrop />
+      <Glow size={900} x={vertical ? "50%" : "76%"} y={vertical ? "68%" : "52%"} opacity={0.55 * phoneIn} />
+      <div style={{ position: "absolute", top: vertical ? 74 : 70, left: 0, right: 0, opacity: ease(f, 0, 20) }}>
+        <Stepper active={active} size={vertical ? 34 : 26} compact={vertical} />
+      </div>
+      <Terminal
+        title="~/repo · codex · MCP"
+        lines={lines()}
+        width={term.width}
+        font={term.font}
+        style={{ left: term.left, top: term.top, opacity: ease(f, 0, 24), transform: `translateY(${ease(f, 0, 40, [20, 0])}px)` }}
+      />
+      <Phone w={w} style={{ ...phone, opacity: phoneIn, transform: `translateY(${(1 - phoneIn) * 80}px)` }}>
+        <Screen w={w} />
+      </Phone>
+    </AbsoluteFill>
+  );
+};
