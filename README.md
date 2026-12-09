@@ -177,6 +177,9 @@ Static token: `TOKEN=$(openssl rand -hex 32); printf %s "$TOKEN" | shasum -a 256
 manager / CLI config, put only the hash into `STATIC_TOKEN_HASHES`. Use it as `Authorization: Bearer <token>`.
 A static token must carry at least 32 random bytes, e.g. `openssl rand -base64 32` (the hash is an unsalted SHA-256).
 
+Example: [`examples/session-status`](examples/session-status/README.md) is a Claude Code / Codex hook that shows your
+interactive sessions on the Running tab using such a static token.
+
 ## Disconnecting an agent
 
 `/inbox/connections` (Access-protected) lists all connections with their last pickup. "Disconnect" on an OAuth connection

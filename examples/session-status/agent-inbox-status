@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+"""Shows interactive agent sessions in the agent inbox ("Running" tab).
+
+Hook for Claude Code and Codex (same event names), hook input JSON on stdin:
+  agent-inbox-status --agent claude|codex       # UserPromptSubmit, Stop, SessionEnd
+
+- UserPromptSubmit: the session shows as "running" (title = project + session title or first prompt line, redacted).
+- Stop:             the session shows as "paused" (the turn ended; continue in the agent, not in the inbox).
+- SessionEnd:       the entry is removed.
+Paused entries without activity for IDLE_HOURS (running ones: RUNNING_HOURS) are removed on the next event of any
+session, and at most MAX_JOBS stay listed (the server allows 30 jobs per connection).
+
+Configuration (environment):
+  AGENT_INBOX_URL                 base URL of your inbox, https only (required), e.g. https://inbox.example.com
+  AGENT_INBOX_TOKEN_FILE          file holding the static bearer token (default ~/.config/agent-inbox/<agent>.token);
+                                  must be a regular file owned by you with mode 0600, otherwise the hook refuses to use it
+  AGENT_INBOX_KEYCHAIN_SERVICE    optional, macOS only: read the token from the Keychain instead
+                                  (service = this value, account = agent name: claude or codex)
+
+Design: the hook itself only records the wanted state in a local file (fast, under a lock, in the order the agent
+runs its hooks) and starts a fresh worker process (`--flush`). One worker at a time syncs that file to the server:
+only the latest wanted state per session (a short turn costs no "running" report), removals stay queued until the
+server confirmed them, and a local hourly budget stays below the server's quota. Nothing ever blocks or fails the
+agent session: errors go to errors.log only, and that log carries fixed categories, never the token or server text.
+
+The token never goes to argv, logs or output, and requests refuse redirects and proxies so it can only ever reach
+the configured server.
+"""
+import fcntl
+import hashlib
+import json
+import os
+import re
+import signal
+import stat
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+AGENTS = ("claude", "codex")
+APP_NAMES = {"claude": "Claude Code", "codex": "Codex"}
+STATE_DIR = os.path.expanduser("~/.local/state/agent-inbox-status")
+IDLE_HOURS = 12
+RUNNING_HOURS = 48
+MAX_JOBS = 25
+REPORT_BUDGET = 400  # per hour; the server allows 600 per connection
+TITLE_MAX = 140
+WORKER_DEADLINE_S = 60
+
+# A title must never carry a secret. Lines that mention one, or contain something that looks like a
+# key, token, code or long number, are not used at all: the title is then the project name only.
+# (German words are kept on purpose; they are harmless in an English setup.)
+SECRET_WORDS = re.compile(
+    r"pass(wort|word|phrase)?|kennwort|\bpw\b|\bpin\b|token|secret|geheim|api.?key|private.?key|schl(ü|ue)ssel|\botp\b|2fa|\btan\b|"
+    r"(sms|verification|recovery|backup|bestätigungs|wiederherstellungs|einmal).?code|credential|zugangsdaten|login|iban|"
+    r"kreditkarte|credit.?card|card.?number|\bcvc\b|\bcvv\b|bearer",
+    re.IGNORECASE,
+)
+SECRET_SHAPES = re.compile(r"[A-Za-z0-9_\-+/=.]{24,}|\d{5,}|\b[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}\b")
+
+
+def log_error(message: str) -> None:
+    try:
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        with open(os.path.join(STATE_DIR, "errors.log"), "a") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + message.replace("\n", " ")[:500] + "\n")
+    except Exception:
+        pass
+
+
+def project_name(cwd: str) -> str:
+    # The main repository, also from a worktree (.claude/worktrees/agent-...): its common git dir.
+    try:
+        out = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=1).stdout.split("\n")
+        common, top = out[0].strip(), out[1].strip() if len(out) > 1 else ""
+        if common.endswith("/.git"):
+            top = os.path.dirname(common)
+    except Exception:
+        top = ""
+    path = top or cwd or ""
+    if not path or os.path.realpath(path) == os.path.realpath(os.path.expanduser("~")):
+        return "~"
+    return os.path.basename(path.rstrip("/")) or "~"
+
+
+# What the server rejects in text fields (C0/C1 controls except tab, newline, carriage return; bidi overrides; BOM).
+FORBIDDEN_CHARS = re.compile("[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069\uFEFF]")
+
+
+def clean(text: str) -> str:
+    """Drops characters the server would reject (one bad title must never block the queue) and folds whitespace."""
+    return " ".join(FORBIDDEN_CHARS.sub("", text or "").split())
+
+
+def safe(text: str) -> bool:
+    return bool(text) and not SECRET_WORDS.search(text) and not SECRET_SHAPES.search(text)
+
+
+TITLE_RE = re.compile(rb'"type":"custom-title","customTitle":"((?:[^"\\]|\\.)*)"')
+
+
+def session_title(transcript: str) -> str:
+    """The session's own title (Claude Code writes it into the transcript), newest wins."""
+    root = os.path.realpath(os.path.expanduser("~/.claude/projects")) + os.sep
+    path = os.path.realpath(transcript or "")
+    if not path.startswith(root) or not path.endswith(".jsonl") or not os.path.isfile(path):
+        return ""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        end = f.tell()
+        pos, chunk, carry = end, 1 << 20, b""
+        while pos > 0 and end - pos < 32 << 20:
+            start = max(0, pos - chunk)
+            f.seek(start)
+            data = f.read(pos - start) + carry
+            found = TITLE_RE.findall(data)
+            if found:
+                try:
+                    return " ".join(json.loads(b'"' + found[-1] + b'"').split())
+                except Exception:
+                    return ""
+            carry, pos = data[:4096], start
+    return ""
+
+
+def make_title(cwd: str, prompt: str, project: str = "") -> str:
+    project = clean(project or project_name(cwd)) or "~"
+    # Prompts can start with injected blocks (<system-reminder>...</system-reminder>, command tags): skip them.
+    text = re.sub(r"<([A-Za-z][\w-]*)[^>]*>.*?</\1>", " ", prompt or "", flags=re.DOTALL)
+    line = next((l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith("<")), "")
+    line = clean(line)
+    if not safe(line):
+        return project
+    title = f"{project}: {line}"
+    return title if len(title) <= TITLE_MAX else title[: TITLE_MAX - 1] + "…"
+
+
+def job_key(agent: str, session_id: str) -> str:
+    return f"{agent}-" + hashlib.sha256(session_id.encode()).hexdigest()[:16]
+
+
+# ---------------------------------------------------------------- state file
+
+def paths(agent: str):
+    return (os.path.join(STATE_DIR, f"{agent}.json"), os.path.join(STATE_DIR, f"{agent}.lock"), os.path.join(STATE_DIR, f"{agent}.flush.lock"))
+
+
+def load(path: str) -> dict:
+    try:
+        with open(path) as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        state = {}
+    except Exception as error:
+        log_error(f"state unreadable, starting empty ({type(error).__name__})")
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    if not isinstance(state.get("jobs"), dict):
+        state["jobs"] = {}
+    if not isinstance(state.get("clear"), list):
+        state["clear"] = []
+    if not isinstance(state.get("reports"), list):
+        state["reports"] = []
+    return state
+
+
+def save(path: str, state: dict) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, path)
+
+
+def record(agent: str, event: dict, state: dict, now: float) -> None:
+    """Applies one hook event to the wanted state (no network)."""
+    jobs, clear = state["jobs"], state["clear"]
+    sid = str(event.get("session_id") or "")
+    name = event.get("hook_event_name") or ""
+    if sid:
+        key = job_key(agent, sid)
+        entry = jobs.get(key)
+        if name == "SessionEnd":
+            if entry is not None:
+                jobs.pop(key)
+                if key not in clear:
+                    clear.append(key)
+        elif name in ("UserPromptSubmit", "Stop") and (entry is not None or name == "UserPromptSubmit"):
+            # A Stop for a turn we never saw start (hook installed mid-session) stays quiet.
+            if entry is None:
+                title = event.get("_title") or make_title(str(event.get("cwd") or ""), str(event.get("prompt") or ""))
+                entry = {"title": title, "synced": None, "project": event.get("_project") or title.split(":")[0]}
+                if key in clear:
+                    clear.remove(key)  # a resumed session: the report replaces the queued removal
+            if isinstance(event.get("transcript_path"), str):
+                entry["transcript"] = event["transcript_path"]
+            entry["state"] = "running" if name == "UserPromptSubmit" else "waiting"
+            entry["last"] = now
+            jobs[key] = entry
+    # Housekeeping: idle entries go, and the list stays below the server's per-connection limit.
+    def expired(v: dict) -> bool:
+        age = now - float(v.get("last", 0))
+        return age > (RUNNING_HOURS if v.get("state") == "running" else IDLE_HOURS) * 3600
+    gone = [k for k, v in jobs.items() if expired(v)]
+    alive = sorted((k for k in jobs if k not in gone), key=lambda k: float(jobs[k].get("last", 0)))
+    gone += alive[: max(0, len(alive) - MAX_JOBS)]
+    for k in gone:
+        jobs.pop(k, None)
+        if k not in clear:
+            clear.append(k)
+
+
+def pending(state: dict) -> bool:
+    return bool(state["clear"]) or any(v.get("synced") != [v["title"], v["state"]] for v in state["jobs"].values())
+
+
+# ---------------------------------------------------------------- configuration and network (worker only)
+
+class Rejected(RuntimeError):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
+OPENER = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({}))
+
+
+def endpoint() -> str:
+    """MCP endpoint from AGENT_INBOX_URL; https only, no credentials, query or fragment. Empty when invalid."""
+    raw = os.environ.get("AGENT_INBOX_URL", "").strip()
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
+            return ""
+        parts.port  # raises ValueError on a bad port
+    except ValueError:
+        return ""
+    return raw.rstrip("/") + "/mcp"
+
+
+def token_from_file(path: str) -> str:
+    """Reads the token file; refuses anything but a regular file of ours with mode 0600."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            raise Rejected("token file must be a regular file owned by you with mode 0600")
+        return os.read(fd, 4096).decode().strip()
+    finally:
+        os.close(fd)
+
+
+def token(agent: str) -> str:
+    service = os.environ.get("AGENT_INBOX_KEYCHAIN_SERVICE", "").strip()
+    if service:
+        return subprocess.run(["security", "find-generic-password", "-s", service, "-a", agent, "-w"],
+                              capture_output=True, text=True, timeout=5).stdout.strip()
+    path = os.environ.get("AGENT_INBOX_TOKEN_FILE", "").strip() or os.path.expanduser(f"~/.config/agent-inbox/{agent}.token")
+    return token_from_file(path)
+
+
+def call(url: str, tok: str, name: str, args: dict) -> None:
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}).encode()
+    req = urllib.request.Request(url, data=body, headers={
+        "Authorization": "Bearer " + tok,
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "User-Agent": "agent-inbox-status-hook/1",  # the default Python agent is blocked by some edge setups
+    })
+    with OPENER.open(req, timeout=8) as response:
+        result = json.loads(response.read(65536).decode())  # empty or cut body: an error, never a confirmation
+    confirmed = (
+        isinstance(result, dict) and result.get("jsonrpc") == "2.0" and type(result.get("id")) is int and result["id"] == 1 and "error" not in result
+        and isinstance(result.get("result"), dict) and isinstance(result["result"].get("content"), list)
+        and not result["result"].get("isError")
+    )
+    if not confirmed:
+        # Fixed categories only: server text could in theory echo request data, so it is never logged.
+        error = result.get("error") if isinstance(result, dict) else None
+        if isinstance(error, dict) and type(error.get("code")) is int and -32768 <= error["code"] <= 32767:
+            raise Rejected(f"{name} rejected (JSON-RPC code {error['code']})")
+        if isinstance(result, dict) and isinstance(result.get("result"), dict) and result["result"].get("isError"):
+            raise Rejected(f"{name} rejected (tool error)")
+        raise Rejected(f"{name}: invalid response")
+
+
+def describe(error: Exception) -> str:
+    """Error text for the log that can never carry the token (no raw exception messages)."""
+    if isinstance(error, urllib.error.HTTPError):
+        return f"HTTP {error.code}" if type(error.code) is int and 100 <= error.code <= 599 else "HTTP error"
+    if isinstance(error, Rejected):
+        return str(error)
+    return type(error).__name__
+
+
+def update_state(agent: str, change) -> dict:
+    state_path, lock_path, _ = paths(agent)
+    with open(lock_path, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = load(state_path)
+        change(state)
+        save(state_path, state)
+        return state
+
+
+def sync_once(agent: str) -> bool:
+    """Syncs one item (a removal or a report) and persists the result at once.
+
+    Returns True when there may be more to do, False to stop (nothing left, failure or budget).
+    """
+    state = update_state(agent, lambda s: None)
+    now = time.time()
+    want = None
+    if state["clear"]:
+        name, key = "clear_status", state["clear"][0]
+        args = {"job": key}
+    else:
+        todo = [(k, v) for k, v in state["jobs"].items() if v.get("synced") != [v["title"], v["state"]]]
+        if not todo:
+            return False
+        if len([t for t in state["reports"] if now - t < 3600]) >= REPORT_BUDGET:
+            log_error(f"{agent}: hourly report budget reached; the next event retries")
+            return False
+        key, v = todo[0]
+        name = "report_status"
+        want = [v["title"], v["state"]]
+        # A finished turn shows as "paused", not "waiting": there is nothing to answer in the inbox itself.
+        args = {"job": key, "title": v["title"], "state": "running" if v["state"] == "running" else "paused",
+                "note": "working" if v["state"] == "running" else f"turn finished – continue in {APP_NAMES[agent]}, not here"}
+    url = endpoint()
+    if not url:
+        log_error(f"{agent}: AGENT_INBOX_URL missing or not a plain https URL")
+        return False
+    try:
+        tok = token(agent)
+    except Exception as error:  # noqa: BLE001
+        log_error(f"{agent}: token not readable ({describe(error)})")
+        return False
+    if not re.fullmatch(r"[0-9a-f]{64}", tok):
+        log_error(f"{agent}: no valid token (expected 64 lowercase hex characters)")
+        return False
+    if name == "report_status":
+        # Right before sending: count the attempt (a lost response still used server quota) and forget what the
+        # server had, because after a lost response nobody knows; the next pass then reports again.
+        # Only after the configuration checked out, so a missing URL or token never burns the budget.
+        def attempt(s: dict) -> None:
+            s["reports"].append(now)
+            if key in s["jobs"]:
+                s["jobs"][key]["synced"] = None
+        update_state(agent, attempt)
+    try:
+        call(url, tok, name, args)
+    except Exception as error:  # noqa: BLE001
+        shown = key if re.fullmatch(r"(claude|codex)-[0-9a-f]{16}", str(key)) else "?"
+        log_error(f"{agent} {name} {shown}: {describe(error)}")
+        return False
+
+    def done(s: dict) -> None:
+        if name == "clear_status":
+            s["clear"] = [k for k in s["clear"] if k != key]
+        else:
+            entry = s["jobs"].get(key)
+            if entry is not None:
+                entry["synced"] = want  # what the server has now, even if a newer state is wanted
+        s["reports"] = [t for t in s["reports"] if time.time() - t < 3600]
+
+    update_state(agent, done)
+    return True
+
+
+def refresh_titles(agent: str) -> None:
+    """Prefers the session's own title (as named in the app) over the first prompt line."""
+    state = update_state(agent, lambda s: None)
+    found = {}
+    for key, v in state["jobs"].items():
+        try:
+            title = session_title(v.get("transcript", ""))
+        except Exception:
+            title = ""
+        title = clean(title)
+        if safe(title):
+            full = f"{clean(v.get('project') or v['title'].split(':')[0]) or '~'}: {title}"
+            found[key] = full if len(full) <= TITLE_MAX else full[: TITLE_MAX - 1] + "…"
+    if found:
+        def apply(s: dict) -> None:
+            for key, title in found.items():
+                if key in s["jobs"]:
+                    s["jobs"][key]["title"] = title
+        update_state(agent, apply)
+
+
+def flush(agent: str) -> None:
+    signal.alarm(WORKER_DEADLINE_S)  # hard total deadline, also for a trickling response
+    state_path, lock_path, flush_path = paths(agent)
+    refresh_titles(agent)
+    while True:
+        with open(flush_path, "a") as flock_file:
+            try:
+                fcntl.flock(flock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return  # another worker runs; it looks again before it ends
+            for _ in range(70):  # each pass is one item; the alarm bounds the total
+                if not sync_once(agent):
+                    break
+        # Released: an event that arrived while we held the lock may have found it taken.
+        with open(lock_path, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            again = pending(load(state_path))
+        if not again:
+            return
+        time.sleep(1)  # back off before the next pass (a failure would otherwise loop hot)
+        if time.time() - START > WORKER_DEADLINE_S - 15:
+            return
+
+
+START = time.time()
+
+
+def hook(agent: str) -> None:
+    if agent == "claude" and os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
+        return  # headless runs (claude -p, SDK) are not sessions the human follows
+    event = json.loads(sys.stdin.read() or "{}")
+    if not isinstance(event, dict):
+        return
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    if event.get("hook_event_name") == "UserPromptSubmit":  # git call: not under the lock
+        event["_project"] = project_name(str(event.get("cwd") or ""))
+        event["_title"] = make_title(str(event.get("cwd") or ""), str(event.get("prompt") or ""), event["_project"])
+    state_path, lock_path, _ = paths(agent)
+    with open(lock_path, "a") as lock:
+        deadline = time.time() + 1.5  # the hook itself must stay well inside its 3 s timeout
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() > deadline:
+                    known = event.get("hook_event_name") if event.get("hook_event_name") in ("UserPromptSubmit", "Stop", "SessionEnd") else "other"
+                    log_error(f"{agent}: state busy, event {known} skipped")
+                    return
+                time.sleep(0.02)
+        state = load(state_path)
+        record(agent, event, state, time.time())
+        save(state_path, state)
+        work = pending(state)
+    if work:
+        # A fresh interpreter (no fork of this process), detached, without our pipes.
+        subprocess.Popen(
+            [sys.executable, "-I", os.path.abspath(__file__), "--flush", agent],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, close_fds=True,
+        )
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    try:
+        if len(args) == 2 and args[0] == "--agent" and args[1] in AGENTS:
+            hook(args[1])
+        elif len(args) == 2 and args[0] == "--flush" and args[1] in AGENTS:
+            flush(args[1])
+    except Exception as error:  # noqa: BLE001 - a status hook must never break or disturb a session
+        log_error(f"{' '.join(args)}: {type(error).__name__}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
