@@ -190,6 +190,11 @@ A new question (not an identical re-ask) sends a Web Push to every subscribed de
 ("Urgent: <label> is asking you" for `urgent` questions), body "Tap to answer." (German with `UI_LANG = "de"`: "<label> fragt dich", "Dringend: ", "Tippen zum Antworten."). The question text is deliberately not part of it (lock screen). Tapping opens `/inbox`
 at that item.
 
+The installed app reloads the list when you return to it (after 30 s away) and when you tap a notification, but never
+over a started answer (a selected option, a ticked box, typed text or a running voice recording). Then it says
+"Not reloaded because an answer is in progress." and offers "Reload anyway", which discards the started answer; a
+running recording is never interrupted, and a tapped notification's question is kept for the next reload.
+
 1. `npm run setup` stores a key pair. By hand: `npm run vapid` prints the three values (nothing is stored); set them with
    `npx wrangler secret put VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Never commit real keys. Changing the
    keys later disconnects every subscribed device.
