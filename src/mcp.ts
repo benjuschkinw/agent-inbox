@@ -40,8 +40,8 @@ const TOOLS = [
             "What happened: the background the human needs to answer, read on a phone without the original chat. It must make sense on its own: name the subject concretely (which service, project or document; what will happen with each option; any deadline). This inbox is private to the one human: company, customer and project details are fine and expected. Leave out only secrets (passwords, tokens, keys, full account or card numbers). Plain text: one point per line (or \"- \" bullets), short sentences, normal spaces in times and dates (\"um 14:00 Uhr\", \"am 11.12.\"). Other markdown and links are not rendered.",
         },
         why: { type: "string", minLength: 1, maxLength: LIMITS.why, description: "Optional: why you are asking the human (what you cannot decide yourself)." },
-        tag: { type: "string", minLength: 1, maxLength: LIMITS.tag, description: "Optional short label, e.g. \"Nordwerk · Erstgespräch\"." },
-        urgent: { type: "boolean", description: "Optional: true only for real time pressure; it sorts first and the push says \"Dringend\"." },
+        tag: { type: "string", minLength: 1, maxLength: LIMITS.tag, description: "Optional short label, e.g. \"Acme · Intro call\"." },
+        urgent: { type: "boolean", description: "Optional: true only for real time pressure; it sorts first and the push notification marks it as urgent." },
         options: {
           type: "array",
           minItems: 2,
@@ -108,7 +108,7 @@ const TOOLS = [
     name: "report_status",
     title: "Report the status of a job",
     description:
-      "Report or update one long-running or recurring job so the human sees it under \"Läuft gerade\". Upsert by job key; each call replaces the whole entry (omitted optional fields are cleared). No notification is sent.",
+      "Report or update one long-running or recurring job so the human sees it on the \"Running\" tab. Upsert by job key; each call replaces the whole entry (omitted optional fields are cleared). No notification is sent.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -117,7 +117,7 @@ const TOOLS = [
         job: { type: "string", pattern: "^[A-Za-z0-9._-]{1,64}$", description: "Stable key of the job, 1-64 characters of A-Z a-z 0-9 . _ -; reuse it on every report." },
         title: { type: "string", minLength: 1, maxLength: LIMITS.jobTitle, description: "What the job does, plain text." },
         state: { type: "string", enum: [...JOB_STATES], description: "Current state." },
-        schedule: { type: "string", minLength: 1, maxLength: LIMITS.jobSchedule, description: "Optional free text, e.g. \"täglich 7:00\"." },
+        schedule: { type: "string", minLength: 1, maxLength: LIMITS.jobSchedule, description: "Optional free text, e.g. \"daily 7:00\"." },
         note: { type: "string", minLength: 1, maxLength: LIMITS.jobNote, description: "Optional short note, e.g. last result or error." },
         next_run_at: { type: "string", description: "Optional ISO 8601 date-time with offset of the next planned run." },
       },

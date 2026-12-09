@@ -66,6 +66,10 @@ describe("disconnect an OAuth connection", () => {
     const id = await connectionIdFor(label);
     expect(html).toContain(`name="id" value="${id}"`);
     expect(html).not.toContain(`value="static-${stat.label}"`);
+    // One sparkline per connection card, with the 7-day count for the static token that just asked once.
+    expect(html.match(/<svg class="spark"[^>]*role="img" aria-label="Fragen pro Woche, letzte 8 Wochen"><polyline/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(html).toContain("1 Frage in 7 Tagen");
+    expect(html).not.toContain(" style=");
   });
 
   it("revokes grants, withdraws open items, clears jobs, deletes the row and cuts the old token", async () => {

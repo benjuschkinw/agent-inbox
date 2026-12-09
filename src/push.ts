@@ -1,5 +1,6 @@
 import { parseVapid, type VapidConfig } from "./config";
 import type { Env } from "./env";
+import { messagesOf } from "./i18n";
 import { base64urlDecode, base64urlEncode } from "./util";
 
 /**
@@ -241,7 +242,8 @@ export async function notifyNewItem(env: Env, label: string, itemId: string, urg
     if (!vapid) return;
     const subs = await listSubscriptions(env.DB);
     if (subs.length === 0) return;
-    const payload = enc.encode(JSON.stringify({ title: `${urgent ? "Dringend: " : ""}${label} fragt dich`, body: "Tippen zum Antworten.", url: `/inbox#item-${itemId}` }));
+    const m = messagesOf(env);
+    const payload = enc.encode(JSON.stringify({ title: `${urgent ? m.pushUrgentPrefix : ""}${m.pushAsks(label)}`, body: m.pushBody, url: `/inbox#item-${itemId}` }));
     const results = await Promise.allSettled(subs.map((sub) => sendOne(env, vapid, sub, payload)));
     for (const result of results) {
       if (result.status === "rejected") {

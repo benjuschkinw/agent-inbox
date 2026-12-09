@@ -16,6 +16,8 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": true },
+  // Language of the human-facing UI and push texts: "en" (default) or "de"
+  "vars": { "UI_LANG": "en" },
   // Retention only (purges done/withdrawn items older than 90 days). One cheap run per day.
   "triggers": { "crons": ["17 3 * * *"] },
   "d1_databases": [
