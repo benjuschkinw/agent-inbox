@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
-import { MARK } from "./logo";
-import { C, EASE, GRAD, mono, sans } from "./theme";
+import { MARKS } from "./logo";
+import { B, C, EASE, GRAD, mono, sans } from "./theme";
 
 /** Portrait (9:16) or landscape (16:9). Sizes are authored for a 1080 px short side. */
 export function useLayout() {
@@ -33,7 +33,7 @@ export const Backdrop: React.FC = () => (
   <AbsoluteFill style={{ background: C.bg }}>
     <AbsoluteFill
       style={{
-        backgroundImage: "radial-gradient(rgba(255,255,255,.055) 1.2px, transparent 1.2px)",
+        backgroundImage: `radial-gradient(${B.grid} 1.2px, transparent 1.2px)`,
         backgroundSize: "36px 36px",
         maskImage: "radial-gradient(ellipse at 50% 45%, black 10%, transparent 70%)",
         WebkitMaskImage: "radial-gradient(ellipse at 50% 45%, black 10%, transparent 70%)",
@@ -43,7 +43,8 @@ export const Backdrop: React.FC = () => (
 );
 
 /** Soft accent glow behind something. */
-export const Glow: React.FC<{ x?: string; y?: string; size: number; opacity?: number }> = ({ x = "50%", y = "50%", size, opacity = 1 }) => (
+export const Glow: React.FC<{ x?: string; y?: string; size: number; opacity?: number }> = ({ x = "50%", y = "50%", size, opacity = 1 }) =>
+  !B.glow ? null : (
   <div
     style={{
       position: "absolute",
@@ -60,37 +61,83 @@ export const Glow: React.FC<{ x?: string; y?: string; size: number; opacity?: nu
   />
 );
 
-export const GradientText: React.FC<{ children: React.ReactNode; style?: React.CSSProperties }> = ({ children, style }) => (
-  <span style={{ background: GRAD, WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", ...style }}>{children}</span>
-);
+/** The emphasised second line of the claim: gradient (classic), muted, or a highlighter stroke (post). */
+export const GradientText: React.FC<{ children: React.ReactNode; style?: React.CSSProperties }> = ({ children, style }) => {
+  if (B.emphasis === "gradient")
+    return <span style={{ background: GRAD, WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", ...style }}>{children}</span>;
+  if (B.emphasis === "highlight")
+    return (
+      <span style={{ backgroundImage: `linear-gradient(${B.accent}, ${B.accent})`, backgroundSize: "100% 42%", backgroundPosition: "0 82%", backgroundRepeat: "no-repeat", padding: "0 .08em", boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone", ...style }}>
+        {children}
+      </span>
+    );
+  return <span style={{ color: C.muted, ...style }}>{children}</span>;
+};
 
-/** The mark, optionally drawn on (progress 0..1) with a blinking cursor. */
-export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; variant?: "gradient" | "mono" }> = ({
+/** The brand's mark, optionally drawn on (progress 0..1); the accent element fades in last. */
+export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; variant?: "brand" | "mono"; small?: boolean; color?: string; accent?: string }> = ({
   size,
   draw = 1,
   blinkFrame,
-  variant = "gradient",
+  variant = "brand",
+  small = false,
+  color,
+  accent,
 }) => {
   const id = React.useId().replace(/:/g, "");
-  const stroke = variant === "mono" ? C.fg : `url(#${id})`;
-  const cursorOn = blinkFrame === undefined ? 1 : Math.floor(blinkFrame / 32) % 2 === 0 ? 1 : 0.15;
-  const dash = (p: number) => ({ strokeDasharray: 1, strokeDashoffset: 1 - Math.max(0, Math.min(1, p)) });
+  const m = MARKS[B.mark];
+  const cut = small ? m.small : m.display;
+  const fg = color ?? C.fg;
+  const stroke = variant === "brand" && B.gradient && !color ? `url(#${id})` : fg;
+  const acc = accent ?? (variant === "mono" ? fg : C.accent);
+  const blink = blinkFrame === undefined ? 1 : Math.floor(blinkFrame / 32) % 2 === 0 ? 1 : 0.2;
+  const n = cut.paths.length;
+  const dash = (i: number) => {
+    const p = Math.max(0, Math.min(1, draw * (n + 0.6) - i * 0.8));
+    return { strokeDasharray: 1, strokeDashoffset: 1 - p };
+  };
+  const a = cut.accent;
+  const accentOpacity = Math.max(0, Math.min(1, draw * 3 - 2)) * (B.id === "classic" ? 1 : blink);
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" style={{ overflow: "visible" }}>
-      <defs>
-        <linearGradient id={id} x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor={MARK.from} />
-          <stop offset="1" stopColor={MARK.to} />
-        </linearGradient>
-      </defs>
-      <g fill="none" stroke={stroke} strokeWidth={MARK.stroke} strokeLinecap="round" strokeLinejoin="round">
-        <path d={MARK.tray} pathLength={1} style={dash(draw * 1.6)} />
-        <path d={MARK.caret} pathLength={1} style={dash(draw * 2.2 - 0.9)} />
-        <path d={MARK.cursor} pathLength={1} style={{ ...dash(draw * 3 - 2), opacity: cursorOn }} />
+    <svg width={size} height={size} viewBox={`0 0 ${m.grid} ${m.grid}`} style={{ overflow: "visible", display: "block" }}>
+      {B.gradient ? (
+        <defs>
+          <linearGradient id={id} x1="0" y1="0" x2={m.grid} y2={m.grid} gradientUnits="userSpaceOnUse">
+            <stop offset="0" stopColor={B.gradient[0]} />
+            <stop offset="1" stopColor={B.gradient[1]} />
+          </linearGradient>
+        </defs>
+      ) : null}
+      <g fill="none" stroke={stroke} strokeWidth={cut.stroke} strokeLinecap={m.caps} strokeLinejoin={m.joins} strokeMiterlimit={10}>
+        {cut.paths.map((d, i) => (
+          <path key={i} d={d} pathLength={1} style={{ ...dash(i), opacity: B.id === "classic" && i === 2 ? blink : 1 }} />
+        ))}
       </g>
+      {a?.kind === "circle" ? <circle cx={a.cx} cy={a.cy} r={a.r} fill={acc} opacity={accentOpacity} /> : null}
+      {a?.kind === "rect" ? <rect x={a.x} y={a.y} width={a.w} height={a.h} rx={a.rx} fill={acc} opacity={accentOpacity} /> : null}
     </svg>
   );
 };
+
+/** Mark + wordmark, the lockup used on the end card and the stills. */
+export const Lockup: React.FC<{ size: number; color?: string; accent?: string; variant?: "brand" | "mono" }> = ({ size, color, accent, variant }) => (
+  <div style={{ display: "flex", alignItems: "center", gap: size * 0.3 }}>
+    <Logo size={size} color={color} accent={accent} variant={variant} />
+    <span
+      style={{
+        fontFamily: sans,
+        fontWeight: B.wordmarkWeight,
+        fontSize: size * 0.56,
+        letterSpacing: B.wordmarkTracking,
+        color: color ?? C.fg,
+        lineHeight: 1,
+        fontFeatureSettings: '"ss01", "cv11"',
+      }}
+    >
+      {B.wordmark}
+    </span>
+  </div>
+);
 
 /** Generic rounded phone, drawn here (no device likeness). `w` is the screen width in px. */
 export const Phone: React.FC<{ w: number; children: React.ReactNode; style?: React.CSSProperties }> = ({ w, children, style }) => {
@@ -229,5 +276,5 @@ export const Tap: React.FC<{ x: number; y: number; at: number; size?: number }> 
 };
 
 export const Headline: React.FC<{ children: React.ReactNode; size: number; style?: React.CSSProperties }> = ({ children, size, style }) => (
-  <div style={{ fontFamily: sans, fontWeight: 600, fontSize: size, letterSpacing: "-0.035em", lineHeight: 1.08, color: C.fg, ...style }}>{children}</div>
+  <div style={{ fontFamily: sans, fontWeight: 600, fontSize: size, letterSpacing: B.headlineTracking, lineHeight: 1.08, color: C.fg, ...style }}>{children}</div>
 );

@@ -1,24 +1,43 @@
-import { Easing } from "remotion";
+import { Easing, getInputProps } from "remotion";
 import { loadFont as loadInter } from "@remotion/google-fonts/Inter";
+import { loadFont as loadInterTight } from "@remotion/google-fonts/InterTight";
+import { loadFont as loadGeist } from "@remotion/google-fonts/Geist";
+import { loadFont as loadGeistMono } from "@remotion/google-fonts/GeistMono";
 import { loadFont as loadMono } from "@remotion/google-fonts/JetBrainsMono";
-import { MARK } from "./logo";
+import { ACTIVE_BRAND, BRANDS, type BrandId } from "./brands";
 
-// Inter and JetBrains Mono: SIL Open Font License 1.1.
-export const sans = loadInter("normal", { weights: ["400", "500", "600", "700"], subsets: ["latin"] }).fontFamily;
-export const mono = loadMono("normal", { weights: ["400", "500"], subsets: ["latin"] }).fontFamily;
+// All fonts: SIL Open Font License 1.1. Brand tokens live in brands.ts (plain data, also read by render.mjs).
+const opts = { subsets: ["latin"] as ["latin"] };
+const F = {
+  inter: loadInter("normal", { weights: ["400", "500", "600", "700"], ...opts }).fontFamily,
+  interTight: loadInterTight("normal", { weights: ["500", "600", "700"], ...opts }).fontFamily,
+  geist: loadGeist("normal", { weights: ["400", "500", "600", "700"], ...opts }).fontFamily,
+  geistMono: loadGeistMono("normal", { weights: ["400", "500", "600"], ...opts }).fontFamily,
+  jetbrains: loadMono("normal", { weights: ["400", "500"], ...opts }).fontFamily,
+};
 
+
+const requested = (getInputProps() as { brand?: BrandId }).brand;
+export const B = BRANDS[requested && requested in BRANDS ? requested : ACTIVE_BRAND];
+
+export const sans = F[B.sans];
+export const text = F[B.text];
+export const mono = F[B.mono];
+
+/** Colour roles used by the scenes. `from`/`to` collapse to the flat accent in brands without a gradient. */
 export const C = {
-  bg: "#07080b",
-  panel: "#0d0f14",
-  fg: "#f4f5f8",
-  muted: "#8b909c",
-  dim: "#555a66",
-  line: "rgba(255,255,255,.08)",
-  from: MARK.from,
-  to: MARK.to,
+  bg: B.bg,
+  panel: B.panel,
+  fg: B.fg,
+  muted: B.muted,
+  dim: B.dim,
+  line: B.line,
+  accent: B.accent,
+  from: B.gradient?.[0] ?? B.accent,
+  to: B.gradient?.[1] ?? B.accent,
   green: "#4ade80",
   orange: "#ffa366",
 };
-export const GRAD = `linear-gradient(100deg, ${C.from}, ${C.to})`;
+export const GRAD = B.gradient ? `linear-gradient(100deg, ${B.gradient[0]}, ${B.gradient[1]})` : B.accent;
 export const EASE = Easing.bezier(0.16, 1, 0.3, 1);
 export const FPS = 60;

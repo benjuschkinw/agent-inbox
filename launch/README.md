@@ -13,16 +13,29 @@ node render.mjs stills  # logo files, app icons, favicon, social preview, OG ima
 node render.mjs video   # launch-16x9.mp4, launch-9x16.mp4 (1080p, 60 fps, 35 s)
 node render.mjs loop    # launch-loop.mp4 and launch.gif for the README
 node render.mjs frames  # spot-check frames into out/frames/ (not committed)
+node render.mjs --brand=signal            # everything in another brand direction (see src/brands.ts)
+node render.mjs explore                   # brand exploration: per-brand assets + out/explore/brand-exploration.png
 ```
 
-Rendering needs `ffmpeg` on the PATH (GIF and favicon conversion); Remotion downloads its own headless Chrome.
+Rendering needs `ffmpeg` on the PATH (GIF and favicon conversion). It uses the installed Google Chrome if there is
+one, otherwise Remotion downloads its own headless Chrome.
+
+## Brands
+
+All colours, fonts, wordmark settings and the choice of mark live in `src/brands.ts` (plain data, also read by
+`render.mjs`); the mark geometry lives in `src/logo.ts`. `ACTIVE_BRAND` is the default; `--brand=<id>` renders any
+other one. Directions: `classic` (the launch look), `signal`, `post`, `mono`. The new marks are drawn on a 24-unit grid
+and have a heavier `small` cut for 16/32 px. `post` is a light brand: its end card and stills are done, but the full
+video would still need light-mode UI captures and light terminal panels before it can ship in that direction.
 
 ## What is where
 
 | Path | What |
 | --- | --- |
-| `src/logo.ts` | The mark (inbox tray + `›_` prompt): path data and `logoSvg()` for the standalone SVG files |
-| `src/theme.ts` | Colours, accent gradient, easing, fonts (Inter and JetBrains Mono via `@remotion/google-fonts`) |
+| `src/brands.ts` | Brand tokens per direction: colours, fonts, wordmark, mark, icon tiles |
+| `src/logo.ts` | Mark geometry for every direction, `logoSvg()` and `iconSvg()` for the standalone files |
+| `src/theme.ts` | Resolves the active brand (inputProps `brand`), loads fonts, easing |
+| `explore-sheet.mjs` | Builds the brand comparison sheet from the per-brand PNGs |
 | `src/ui.tsx` | Shared pieces: backdrop, glow, phone frame (drawn here, generic), terminal, tap ring |
 | `src/scenes/` | Cold open, problem, logo reveal, the `ask` flow, feature cuts, end card |
 | `src/Launch.tsx` | Scene timing (35 s at 60 fps) and the README loop |
@@ -55,5 +68,5 @@ of `sent.png` ("Notifications are not set up on the server", true only in the te
 - **Remotion** is free for individuals, for-profit organisations with up to three employees and non-profits (also
   for commercial videos); larger companies need a company licence. See `node_modules/remotion/LICENSE.md` or
   [remotion.dev/license](https://www.remotion.dev/license). This project is made by an individual.
-- **Inter** and **JetBrains Mono**: SIL Open Font License 1.1.
+- **Inter**, **Inter Tight**, **Geist**, **Geist Mono** and **JetBrains Mono**: SIL Open Font License 1.1.
 - No music, no stock footage, no third-party logos. The phone frame is drawn here and resembles no specific device.
