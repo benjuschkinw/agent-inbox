@@ -28,6 +28,7 @@ const lines = (): Line[] => {
     [<><span style={{ color: C.muted }}>codex ›</span> tools/call <span style={{ color: C.to }}>ask</span></>],
     [<P>{"{"}</P>],
     [<>  <K k="question" /><P>: </P><S s="Merge PR #214 although one flaky test is red?" /><P>,</P></>],
+    [<>  <K k="context" /><P>: </P><S s="The test fails about once in twenty runs, on main too." /><P>,</P></>],
     [<>  <K k="options" /><P>: [</P></>],
     [<>    <S s="Merge and mark the test flaky" /><P>,</P></>],
     [<>    <S s="Fix the test first" /><P>,</P></>],
@@ -143,9 +144,9 @@ export const Flow: React.FC = () => {
   const w = vertical ? 540 : 400;
   const frameW = w + Math.round(w * 0.035) * 2;
   const term = vertical
-    ? { left: 60, top: 150, width: 960, font: 20 }
-    : { left: 100, top: 200, width: 1010, font: 23 };
-  const phone = vertical ? { left: (1080 - frameW) / 2, top: 690 } : { left: 1300, top: 125 };
+    ? { left: 60, top: 150, width: 960, font: 19 }
+    : { left: 90, top: 200, width: 1040, font: 22 };
+  const phone = vertical ? { left: (1080 - frameW) / 2, top: 690 } : { left: 1320, top: 125 };
   return (
     <AbsoluteFill>
       <Backdrop />
