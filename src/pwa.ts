@@ -2,6 +2,7 @@ import { parseVapid } from "./config";
 import { checkCsrf } from "./csrf";
 import type { Env } from "./env";
 import { securityHeaders } from "./html";
+import { langOf, messagesFor, messagesOf, type Lang, type ScriptMessages } from "./i18n";
 import { MAX_SUBSCRIPTIONS, decodeAuthSecret, decodeP256dh, deleteSubscription, isAllowedPushEndpoint, saveSubscription } from "./push";
 import { readBoundedBytes, readBoundedText } from "./util";
 
@@ -44,27 +45,33 @@ function json(status: number, value: unknown): Response {
 
 // ---------------------------------------------------------------- static assets
 
-const MANIFEST = JSON.stringify({
-  name: "Agent-Postfach",
-  short_name: "Postfach",
-  lang: "de",
-  start_url: "/inbox",
-  scope: "/inbox", // no trailing slash: covers /inbox and /inbox/...
-  display: "standalone",
-  background_color: "#f5f5f7",
-  theme_color: "#f5f5f7",
-  icons: [
-    { src: "/app/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-    { src: "/app/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-  ],
-});
+/** Served JS is generated per language (one language per deployment) from the dictionary; CSP stays script-src 'self'. */
+const J = (text: string): string => JSON.stringify(text);
+
+const manifest = (lang: Lang): string => {
+  const m = messagesFor(lang);
+  return JSON.stringify({
+    name: m.appNameLong,
+    short_name: m.appName,
+    lang,
+    start_url: "/inbox",
+    scope: "/inbox", // no trailing slash: covers /inbox and /inbox/...
+    display: "standalone",
+    background_color: "#f5f5f7",
+    theme_color: "#f5f5f7",
+    icons: [
+      { src: "/app/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/app/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+    ],
+  });
+};
 
 /** Service worker: shows the decrypted payload; a tap opens/focuses the inbox (same-origin URLs only). */
-const SERVICE_WORKER = `"use strict";
+const serviceWorker = (js: ScriptMessages): string => `"use strict";
 self.addEventListener("push", (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch (e) { data = {}; }
-  const title = typeof data.title === "string" && data.title ? data.title.slice(0, 100) : "Neue Frage";
+  const title = typeof data.title === "string" && data.title ? data.title.slice(0, 100) : ${J(js.newQuestion)};
   const body = typeof data.body === "string" ? data.body.slice(0, 200) : "";
   const url = typeof data.url === "string" ? data.url : "/inbox";
   // iOS requires every push to show a notification, so this runs even when the payload is unreadable.
@@ -106,7 +113,7 @@ self.addEventListener("notificationclick", (event) => {
 `;
 
 /** Client script for the inbox page. No inline script: the page passes its settings via data attributes. */
-const PUSH_SCRIPT = `"use strict";
+const pushScript = (js: ScriptMessages): string => `"use strict";
 (function () {
   // The home-screen app has no reload gesture and iOS keeps it in memory, so a reopened app or a
   // tapped notification would show a stale list. Reload then, unless an answer is half-written.
@@ -155,7 +162,7 @@ const PUSH_SCRIPT = `"use strict";
   const say = (text) => { status.textContent = text; };
 
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-    say("Benachrichtigungen werden hier nicht unterstützt. Auf dem iPhone: Seite im Safari öffnen, Teilen, \\u201EZum Home-Bildschirm\\u201C, dann die App vom Home-Bildschirm öffnen.");
+    say(${J(js.pushUnsupported)});
     return;
   }
 
@@ -172,7 +179,7 @@ const PUSH_SCRIPT = `"use strict";
       body: JSON.stringify(payload),
     });
     if (response.ok) return;
-    let message = "Der Server hat die Anfrage abgelehnt.";
+    let message = ${J(js.serverRejected)};
     try { const data = await response.json(); if (data && typeof data.error === "string") message = data.error; } catch (e) { /* keep default */ }
     throw new Error(message);
   }
@@ -198,15 +205,15 @@ const PUSH_SCRIPT = `"use strict";
 
   function render(subscribed) {
     button.hidden = false;
-    button.textContent = subscribed ? "Benachrichtigungen ausschalten" : "Benachrichtigungen einschalten";
+    button.textContent = subscribed ? ${J(js.pushDisable)} : ${J(js.pushEnable)};
     button.dataset.state = subscribed ? "on" : "off";
-    say(subscribed ? "Benachrichtigungen sind eingeschaltet." : "");
+    say(subscribed ? ${J(js.pushOn)} : "");
   }
 
   async function enable() {
     const permission = await Notification.requestPermission();
-    if (permission === "denied") { say("Benachrichtigungen sind gesperrt. Erlaube sie in den Mitteilungseinstellungen dieser App oder in den Website-Einstellungen deines Browsers."); return; }
-    if (permission !== "granted") { say("Benachrichtigungen wurden noch nicht erlaubt. Tippe erneut auf \u00BBBenachrichtigungen einschalten\u00AB."); return; }
+    if (permission === "denied") { say(${J(js.pushBlocked)}); return; }
+    if (permission !== "granted") { say(${J(js.pushNotAllowedYet)}); return; }
     const reg = await registration();
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(vapidKey) });
@@ -233,7 +240,7 @@ const PUSH_SCRIPT = `"use strict";
     try {
       if (button.dataset.state === "on") await disable(); else await enable();
     } catch (error) {
-      say("Fehler: " + (error && error.message ? error.message : "unbekannt"));
+      say(${J(js.errorPrefix)} + (error && error.message ? error.message : ${J(js.unknown)}));
     } finally {
       button.disabled = false;
     }
@@ -249,7 +256,7 @@ const PUSH_SCRIPT = `"use strict";
  * Records with MediaRecorder, posts the audio to /inbox/transcribe, appends the transcript to the
  * item's textarea. Never submits; the owner reviews and sends the normal form.
  */
-const VOICE_SCRIPT = `"use strict";
+const voiceScript = (js: ScriptMessages): string => `"use strict";
 (function () {
   const blocks = Array.from(document.querySelectorAll(".voice"));
   if (blocks.length === 0) return;
@@ -277,7 +284,7 @@ const VOICE_SCRIPT = `"use strict";
   const unlock = () => {
     locked = false;
     setBusy(false);
-    for (const b of buttons()) { b.disabled = false; b.textContent = "Sprechen"; b.dataset.state = "idle"; }
+    for (const b of buttons()) { b.disabled = false; b.textContent = ${J(js.speak)}; b.dataset.state = "idle"; }
   };
 
   function setup(block) {
@@ -310,10 +317,10 @@ const VOICE_SCRIPT = `"use strict";
         try { data = await response.json(); } catch (e) {
           if (controller.signal.aborted) throw e;
         }
-        if (!response.ok) throw new Error(data && typeof data.error === "string" ? data.error : "Der Server hat die Anfrage abgelehnt.");
+        if (!response.ok) throw new Error(data && typeof data.error === "string" ? data.error : ${J(js.serverRejected)});
         return data && typeof data.text === "string" ? data.text.trim() : "";
       } catch (error) {
-        if (controller.signal.aborted) throw new Error("Zeitüberschreitung. Bitte erneut versuchen.");
+        if (controller.signal.aborted) throw new Error(${J(js.timeout)});
         throw error;
       } finally {
         clearTimeout(deadline);
@@ -325,7 +332,7 @@ const VOICE_SCRIPT = `"use strict";
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (error) {
-        say(error && error.name === "NotAllowedError" ? "Mikrofon nicht erlaubt. Bitte in den Einstellungen freigeben." : "Kein Mikrofon verfügbar.");
+        say(error && error.name === "NotAllowedError" ? ${J(js.micDenied)} : ${J(js.noMic)});
         unlock();
         return;
       }
@@ -340,7 +347,7 @@ const VOICE_SCRIPT = `"use strict";
         recorder = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 48000 } : undefined);
       } catch (error) {
         releaseStream();
-        say("Aufnahme wird hier nicht unterstützt.");
+        say(${J(js.recordingUnsupported)});
         unlock();
         return;
       }
@@ -354,31 +361,31 @@ const VOICE_SCRIPT = `"use strict";
         releaseStream();
         stopMine = null;
         button.disabled = true;
-        button.textContent = "Sprechen";
-        say("Wird in Text umgewandelt …");
+        button.textContent = ${J(js.speak)};
+        say(${J(js.converting)});
         try {
           const blob = new Blob(chunks, { type: recorder.mimeType || type || "audio/mp4" });
-          if (blob.size === 0) throw new Error("Es wurde nichts aufgenommen.");
+          if (blob.size === 0) throw new Error(${J(js.nothingRecorded)});
           const text = await transcribe(blob);
           if (text === "") {
-            say("Es wurde keine Sprache erkannt.");
+            say(${J(js.noSpeech)});
           } else {
             const old = field.value;
             const joined = old.trim() === "" ? text : old + (/\\s$/.test(old) ? "" : " ") + text;
             field.value = field.maxLength > 0 ? joined.slice(0, field.maxLength) : joined;
-            say("Eingefügt. Kurz prüfen, dann senden.");
+            say(${J(js.inserted)});
           }
         } catch (error) {
-          say("Fehler: " + (error && error.message ? error.message : "unbekannt"));
+          say(${J(js.errorPrefix)} + (error && error.message ? error.message : ${J(js.unknown)}));
         } finally {
           unlock();
         }
       });
       stopMine = finish;
       button.disabled = false; // the only enabled button: it ends this recording
-      button.textContent = "Fertig";
+      button.textContent = ${J(js.stopRecording)};
       button.dataset.state = "recording";
-      say("Aufnahme läuft …");
+      say(${J(js.recording)});
       try {
         recorder.start();
       } catch (error) {
@@ -387,7 +394,7 @@ const VOICE_SCRIPT = `"use strict";
         clearTimeout(timer);
         stopMine = null;
         releaseStream();
-        say("Aufnahme konnte nicht starten.");
+        say(${J(js.recordingFailed)});
         unlock();
       }
     }
@@ -408,8 +415,8 @@ const VOICE_SCRIPT = `"use strict";
 
 /**
  * Bulk form helper (hidden controls are revealed only here, so they never show without JS):
- * "Alle Vorschläge übernehmen" selects the recommended option of every question that has none selected yet;
- * "Auswahl aufheben" clears the radios of one question. Neither submits. The form renders at most as many
+ * "Accept all suggestions" selects the recommended option of every question that has none selected yet;
+ * "Clear selection" clears the radios of one question. Neither submits. The form renders at most as many
  * questions as the server accepts per submit, so selecting suggestions cannot exceed that limit.
  */
 const BULK_SCRIPT = `"use strict";
@@ -433,6 +440,39 @@ const BULK_SCRIPT = `"use strict";
       for (const radio of item.querySelectorAll("input[type=radio]")) radio.checked = false;
     });
   }
+  // Keyboard shortcuts, active only while focus is inside a question (WCAG 2.1.4: no page-global
+  // character keys): J/K move focus to the next/previous question, 1-9 pick its Nth option.
+  const TEXT_INPUT = /^(text|search|email|url|tel|number|password)$/;
+  document.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const t = event.target;
+    if (!t || t.nodeType !== 1) return;
+    const tag = t.tagName;
+    if (tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable || (tag === "INPUT" && TEXT_INPUT.test(t.type || "text"))) return;
+    const host = t.closest("article.item");
+    if (!host) return;
+    const key = event.key.toLowerCase();
+    if (key === "j" || key === "k") {
+      const list = Array.from(document.querySelectorAll("article.item"));
+      const next = list[list.indexOf(host) + (key === "j" ? 1 : -1)];
+      if (!next) return;
+      host.classList.remove("kb-focus");
+      next.classList.add("kb-focus");
+      next.focus({ preventScroll: true });
+      next.scrollIntoView({ block: "nearest" });
+      event.preventDefault();
+    } else if (/^[1-9]$/.test(key)) {
+      const radio = host.querySelectorAll("input[type=radio]")[Number(key) - 1];
+      if (!radio) return;
+      radio.checked = true;
+      radio.dispatchEvent(new Event("change", { bubbles: true }));
+      event.preventDefault();
+    }
+  });
+  document.addEventListener("focusout", (event) => {
+    const item = event.target && event.target.closest ? event.target.closest("article.item") : null;
+    if (item && !item.contains(event.relatedTarget)) item.classList.remove("kb-focus");
+  });
 })();
 `;
 
@@ -524,14 +564,16 @@ function methodNotAllowed(allow: string): Response {
 }
 
 /** Public assets (manifest, icons): no Access check, strict security headers, long cache. */
-export async function handlePublicPwa(request: Request, path: string): Promise<Response> {
+export async function handlePublicPwa(request: Request, env: Env, path: string): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed("GET, HEAD");
   if (path === "/app/manifest.webmanifest") {
-    return assetResponse(MANIFEST, "application/manifest+json; charset=utf-8", "public, max-age=86400");
+    // Language-dependent (UI_LANG): revalidate on every fetch so a language switch shows up at once;
+    // the page also links it with ?lang= so caches keyed on the old URL are bypassed.
+    return assetResponse(manifest(langOf(env)), "application/manifest+json; charset=utf-8", "public, no-cache");
   }
   const size = ICON_SIZES.find((s) => path === `/app/icon-${s}.png`);
   if (size) return assetResponse(await buildIcon(size), "image/png", "public, max-age=604800");
-  return json(404, { error: "Nicht gefunden." });
+  return json(404, { error: messagesOf(env).notFound });
 }
 
 /** Caller has already verified Access. */
@@ -545,60 +587,65 @@ export async function handlePwa(request: Request, env: Env, path: string): Promi
     return postTranscribe(request, env);
   }
   if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed("GET, HEAD");
+  const js = messagesOf(env).js;
+  // Per-language source, served no-store (assetResponse default): a language switch takes effect immediately.
   switch (path) {
     case "/inbox/sw.js":
-      return assetResponse(SERVICE_WORKER, "text/javascript; charset=utf-8");
+      return assetResponse(serviceWorker(js), "text/javascript; charset=utf-8");
     case "/inbox/push.js":
-      return assetResponse(PUSH_SCRIPT, "text/javascript; charset=utf-8");
+      return assetResponse(pushScript(js), "text/javascript; charset=utf-8");
     case "/inbox/voice.js":
-      return assetResponse(VOICE_SCRIPT, "text/javascript; charset=utf-8");
+      return assetResponse(voiceScript(js), "text/javascript; charset=utf-8");
     case "/inbox/bulk.js":
       return assetResponse(BULK_SCRIPT, "text/javascript; charset=utf-8");
   }
-  return json(404, { error: "Nicht gefunden." });
+  return json(404, { error: messagesOf(env).notFound });
 }
 
 type JsonBody = { ok: true; value: Record<string, unknown> } | { ok: false; response: Response };
 
 async function readJsonBody(request: Request, env: Env): Promise<JsonBody> {
+  const m = messagesOf(env);
   const type = (request.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase();
-  if (type !== "application/json") return { ok: false, response: json(415, { error: "Ungültige Anfrage." }) };
+  if (type !== "application/json") return { ok: false, response: json(415, { error: m.invalidRequest }) };
   // CSRF: strict Origin check plus the double-submit token, which fetch() sends as a header.
   if (checkCsrf(request, env, request.headers.get("X-CSRF-Token"))) {
-    return { ok: false, response: json(403, { error: "Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte Seite neu laden." }) };
+    return { ok: false, response: json(403, { error: m.csrfReload }) };
   }
   const body = await readBoundedText(request, MAX_SUBSCRIBE_BODY);
-  if (!body.ok) return { ok: false, response: json(body.status === 413 ? 413 : 400, { error: "Ungültige Anfrage." }) };
+  if (!body.ok) return { ok: false, response: json(body.status === 413 ? 413 : 400, { error: m.invalidRequest }) };
   try {
     const value: unknown = JSON.parse(body.text);
     if (typeof value === "object" && value !== null && !Array.isArray(value)) return { ok: true, value: value as Record<string, unknown> };
   } catch {
     /* fall through */
   }
-  return { ok: false, response: json(400, { error: "Ungültige Anfrage." }) };
+  return { ok: false, response: json(400, { error: m.invalidRequest }) };
 }
 
 async function postSubscribe(request: Request, env: Env): Promise<Response> {
-  if (!parseVapid(env)) return json(503, { error: "Push-Benachrichtigungen sind nicht konfiguriert." });
+  const m = messagesOf(env);
+  if (!parseVapid(env)) return json(503, { error: m.pushNotAvailable });
   const parsed = await readJsonBody(request, env);
   if (!parsed.ok) return parsed.response;
   const { endpoint, keys } = parsed.value;
   const k = typeof keys === "object" && keys !== null && !Array.isArray(keys) ? (keys as Record<string, unknown>) : {};
-  if (!isAllowedPushEndpoint(endpoint)) return json(400, { error: "Dieser Push-Dienst wird nicht unterstützt." });
-  if (!decodeP256dh(k.p256dh) || !decodeAuthSecret(k.auth)) return json(400, { error: "Ungültige Abo-Schlüssel." });
+  if (!isAllowedPushEndpoint(endpoint)) return json(400, { error: m.pushServiceUnsupported });
+  if (!decodeP256dh(k.p256dh) || !decodeAuthSecret(k.auth)) return json(400, { error: m.subscriptionKeysInvalid });
   const result = await saveSubscription(env.DB, { endpoint, p256dh: k.p256dh as string, auth: k.auth as string });
   if (!result.ok) {
-    return json(409, { error: `Es sind bereits ${MAX_SUBSCRIPTIONS} Geräte angemeldet. Bitte zuerst auf einem anderen Gerät ausschalten.` });
+    return json(409, { error: m.deviceLimit(MAX_SUBSCRIPTIONS) });
   }
   return json(200, { ok: true });
 }
 
 async function postUnsubscribe(request: Request, env: Env): Promise<Response> {
+  const m = messagesOf(env);
   const parsed = await readJsonBody(request, env);
   if (!parsed.ok) return parsed.response;
   const { endpoint } = parsed.value;
   if (typeof endpoint !== "string" || endpoint.length === 0 || endpoint.length > 1000) {
-    return json(400, { error: "Ungültige Anfrage." });
+    return json(400, { error: m.invalidRequest });
   }
   await deleteSubscription(env.DB, endpoint);
   return json(200, { ok: true });
@@ -615,15 +662,17 @@ function toBase64(bytes: Uint8Array): string {
  * the caller, Origin + double-submit token). Neither audio nor transcript is stored or logged.
  */
 async function postTranscribe(request: Request, env: Env): Promise<Response> {
-  if (!env.AI) return json(503, { error: "Spracheingabe ist nicht eingerichtet." });
+  const lang = langOf(env);
+  const m = messagesFor(lang);
+  if (!env.AI) return json(503, { error: m.voiceNotConfigured });
   const type = (request.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-  if (!/^audio\/[a-z0-9.+-]+$/.test(type)) return json(415, { error: "Nur Audiodaten sind erlaubt." });
+  if (!/^audio\/[a-z0-9.+-]+$/.test(type)) return json(415, { error: m.audioOnly });
   if (checkCsrf(request, env, request.headers.get("X-CSRF-Token"))) {
-    return json(403, { error: "Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte Seite neu laden." });
+    return json(403, { error: m.csrfReload });
   }
   const audio = await readBoundedBytes(request, MAX_AUDIO_BYTES);
-  if (!audio.ok) return json(audio.status, { error: audio.status === 413 ? "Die Aufnahme ist zu lang." : "Ungültige Anfrage." });
-  if (audio.bytes.length === 0) return json(400, { error: "Es wurde nichts aufgenommen." });
+  if (!audio.ok) return json(audio.status, { error: audio.status === 413 ? m.recordingTooLong : m.invalidRequest });
+  if (audio.bytes.length === 0) return json(400, { error: m.nothingRecordedServer });
 
   // One atomic statement: counts this request and refuses it once the day's budget is used up.
   // Only the date and a counter are stored, never audio or text.
@@ -633,13 +682,13 @@ async function postTranscribe(request: Request, env: Env): Promise<Response> {
   )
     .bind(day, MAX_VOICE_PER_DAY)
     .first<{ count: number }>();
-  if (!slot) return json(429, { error: "Tageslimit für Spracheingabe erreicht." });
+  if (!slot) return json(429, { error: m.voiceDailyLimit });
   await env.DB.prepare("DELETE FROM voice_usage WHERE day < date(?1, '-30 days')").bind(day).run();
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     // No cancellation: Workers AI run() options offer no AbortSignal, so a timed-out call finishes unobserved.
-    const run = env.AI.run(WHISPER_MODEL, { audio: toBase64(audio.bytes), language: "de" } as never) as Promise<unknown>;
+    const run = env.AI.run(WHISPER_MODEL, { audio: toBase64(audio.bytes), language: lang } as never) as Promise<unknown>;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error("timeout")), TRANSCRIBE_TIMEOUT_MS);
     });
@@ -650,8 +699,8 @@ async function postTranscribe(request: Request, env: Env): Promise<Response> {
     const timedOut = error instanceof Error && error.message === "timeout";
     console.warn(`transcribe failed: ${timedOut ? "timeout" : "model error"}`); // never the audio or any text
     return timedOut
-      ? json(504, { error: "Die Umwandlung hat zu lange gedauert. Bitte kürzer sprechen oder erneut versuchen." })
-      : json(502, { error: "Die Umwandlung ist fehlgeschlagen. Bitte erneut versuchen." });
+      ? json(504, { error: m.transcribeTimeout })
+      : json(502, { error: m.transcribeFailed });
   } finally {
     clearTimeout(timer);
   }

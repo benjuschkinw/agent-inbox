@@ -219,10 +219,15 @@ export interface AgentCount {
   count: number;
 }
 
+/** Bound of the per-agent breakdown; a full list may omit agents that do have open questions. */
+export const PER_AGENT_LIMIT = 200;
+
 export interface Inbox {
   /** Open, not snoozed: urgent first, then oldest first. At most LIMITS.inboxList rows; `activeTotal` is the true count. */
   active: Item[];
   activeTotal: number;
+  /** True count of active urgent questions (not limited by the list bound). */
+  urgentTotal: number;
   /** Open and snoozed, bounded the same way, so many parked items can never hide the active ones. */
   snoozed: Item[];
   snoozedTotal: number;
@@ -247,11 +252,14 @@ export async function listInbox(db: D1Database): Promise<Inbox> {
     db
       .prepare(
         `SELECT connection_id, MAX(label) AS label, COUNT(*) AS n FROM items
-         WHERE status = 'open' AND snoozed_at IS NULL GROUP BY connection_id ORDER BY n DESC, label ASC LIMIT 200`,
+         WHERE status = 'open' AND snoozed_at IS NULL GROUP BY connection_id ORDER BY n DESC, label ASC LIMIT ?1`,
       )
+      .bind(PER_AGENT_LIMIT)
       .all<{ connection_id: string; label: string; n: number }>(),
     // Own COUNTs: the per-agent breakdown above is bounded and must not define the totals.
-    db.prepare(`SELECT COUNT(*) AS n FROM items WHERE status = 'open' AND snoozed_at IS NULL`).first<{ n: number }>(),
+    db
+      .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(urgent = 1), 0) AS u FROM items WHERE status = 'open' AND snoozed_at IS NULL`)
+      .first<{ n: number; u: number }>(),
     db.prepare(`SELECT COUNT(*) AS n FROM items WHERE status = 'open' AND snoozed_at IS NOT NULL`).first<{ n: number }>(),
     db
       .prepare(
@@ -264,6 +272,7 @@ export async function listInbox(db: D1Database): Promise<Inbox> {
   return {
     active: active.results.map(toItem),
     activeTotal: activeCount?.n ?? 0,
+    urgentTotal: activeCount?.u ?? 0,
     snoozed: snoozed.results.map(toItem),
     snoozedTotal: snoozedCount?.n ?? 0,
     perAgent,
@@ -332,6 +341,28 @@ export async function listConnections(db: D1Database): Promise<Connection[]> {
     .prepare(`SELECT id, label, created_at FROM connections ORDER BY label ASC LIMIT 200`)
     .all<{ id: string; label: string; created_at: number }>();
   return rows.results.map((r) => ({ id: r.id, label: r.label, createdAt: r.created_at }));
+}
+
+const WEEK_MS = 604_800_000;
+export const SPARK_WEEKS = 8;
+
+/** Questions asked per connection in each of the last 8 weeks (rolling 7-day buckets ending at `now`), oldest to newest. */
+export async function weeklyQuestionCounts(db: D1Database, now = Date.now()): Promise<Map<string, number[]>> {
+  const rows = await db
+    .prepare(
+      `SELECT connection_id, CAST((?1 - created_at) / ${WEEK_MS} AS INTEGER) AS wk, COUNT(*) AS n FROM items
+       WHERE created_at > ?2 GROUP BY connection_id, wk`,
+    )
+    .bind(now, now - SPARK_WEEKS * WEEK_MS)
+    .all<{ connection_id: string; wk: number; n: number }>();
+  const out = new Map<string, number[]>();
+  for (const { connection_id, wk, n } of rows.results) {
+    if (wk < 0 || wk >= SPARK_WEEKS) continue;
+    const series = out.get(connection_id) ?? new Array<number>(SPARK_WEEKS).fill(0);
+    series[SPARK_WEEKS - 1 - wk] = (series[SPARK_WEEKS - 1 - wk] ?? 0) + n;
+    out.set(connection_id, series);
+  }
+  return out;
 }
 
 export async function getConnection(db: D1Database, id: string): Promise<Connection | null> {

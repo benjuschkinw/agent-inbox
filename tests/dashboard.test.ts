@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
-import { fingerprint } from "../src/store";
+import { fingerprint, PER_AGENT_LIMIT, weeklyQuestionCounts, type Inbox } from "../src/store";
+import { agentRows } from "../src/ui";
 import { LIMITS } from "../src/validate";
 import { sha256Hex } from "../src/util";
 import {
@@ -140,7 +141,7 @@ describe("bulk answers", () => {
     const withRec = await ask(a, { question: "Mit Vorschlag", options: ["A", "B"], recommendation: "B" });
     const { html } = await inboxPage();
     expect(html.match(/<form /g)).toHaveLength(1);
-    expect(html).toContain(`name="choice-${withRec}" value="1" data-rec> B <span class="rec">Vorschlag</span>`);
+    expect(html).toContain(`name="choice-${withRec}" value="1" data-rec> B <span class="rec">Empfohlen</span>`);
     expect(html).toContain(`name="text-${withRec}"`);
     expect(html).toContain('<button type="submit">Antworten senden</button>');
     expect(html).toContain('<button type="button" id="take-suggestions" class="secondary" hidden>Alle Vorschläge übernehmen</button>');
@@ -310,7 +311,7 @@ describe("urgent, tag and structured context", () => {
     expect(html.indexOf(`id="item-${urgent}"`)).toBeGreaterThan(-1);
     expect(html.indexOf(`id="item-${urgent}"`)).toBeLessThan(html.indexOf(`id="item-${calm}"`));
     const article = html.slice(html.indexOf(`id="item-${urgent}"`), html.indexOf("</article>", html.indexOf(`id="item-${urgent}"`)));
-    expect(article).toContain('<span class="urgent-flag">dringend</span>');
+    expect(article).toContain('<span class="urgent-flag">Dringend</span>');
     expect(article).toContain('<span class="tag">Nordwerk · Erstgespräch</span>');
     // Urgent is first among everything open, whatever other tests left behind.
     expect(html.indexOf('class="item urgent"')).toBeLessThan(html.indexOf('class="item"'));
@@ -338,7 +339,7 @@ describe("urgent, tag and structured context", () => {
       "So würde ich antworten",
       "Der Kunde wartet seit gestern.",
       "Antwort wählen",
-      '<span class="rec">Vorschlag</span>',
+      '<span class="rec">Empfohlen</span>',
       "Eigene Antwort oder Ergänzung zur gewählten Option",
     ].map((part) => article.indexOf(part));
     expect(order.every((i) => i > -1), JSON.stringify(order)).toBe(true);
@@ -383,9 +384,9 @@ describe("dashboard header", () => {
     await postBulk({ [`later-${a3}`]: "1" });
 
     let head = headerOf((await inboxPage()).html);
-    expect(head).toMatch(/<span class="num">\d+<\/span> offene Frage/);
-    expect(head).toContain(`<strong>2</strong> ${a.label}<span class="meta"> &middot; noch nie abgeholt</span>`);
-    expect(head).toContain(`<strong>1</strong> ${b.label}<span class="meta"> &middot; noch nie abgeholt</span>`);
+    expect(head).toMatch(/<span class="num">\d+<\/span><span class="kpi-l">Offen<\/span>/);
+    expect(head).toContain(`<strong>2</strong> ${a.label}<span class="meta">noch nie abgeholt</span>`);
+    expect(head).toContain(`<strong>1</strong> ${b.label}<span class="meta">noch nie abgeholt</span>`);
 
     expect((await tool(a.token, "check_answers", {}, a.env)).isError).toBe(false);
     const row = await env.DB.prepare("SELECT label, last_check_at FROM connection_pickups WHERE connection_id = ?1")
@@ -395,8 +396,8 @@ describe("dashboard header", () => {
     expect(Math.abs(row!.last_check_at - Date.now())).toBeLessThan(60_000);
 
     head = headerOf((await inboxPage()).html);
-    expect(head).toMatch(new RegExp(`<strong>2</strong> ${a.label}<span class="meta"> &middot; zuletzt abgeholt vor (wenigen Sekunden|\\d+ Min\\.)</span>`));
-    expect(head).toContain(`<strong>1</strong> ${b.label}<span class="meta"> &middot; noch nie abgeholt</span>`); // b never checked
+    expect(head).toMatch(new RegExp(`<strong>2</strong> ${a.label}<span class="meta">zuletzt abgeholt vor (wenigen Sekunden|\\d+ Min\\.)</span>`));
+    expect(head).toContain(`<strong>1</strong> ${b.label}<span class="meta">noch nie abgeholt</span>`); // b never checked
 
     // Upsert: still one row per connection, and a later call moves the time.
     await env.DB.prepare("UPDATE connection_pickups SET last_check_at = ?2 WHERE connection_id = ?1").bind(`static-${a.label}`, Date.now() - 3 * 3_600_000).run();
@@ -406,16 +407,33 @@ describe("dashboard header", () => {
     expect(Date.now() - rows!.t).toBeLessThan(60_000);
   });
 
-  it("uses the agreed wording for 0, 1 and many", async () => {
+  it("shows the zero-state text and the open count in the KPI strip", async () => {
     // Other tests leave items behind, so render the dashboard text directly from a clean D1 state via the page of a fresh scope.
     await env.DB.prepare("DELETE FROM items").run();
     const empty = headerOf((await inboxPage()).html);
     expect(empty).toContain("Gerade wartet keine Frage auf dich.");
     const a = await agent();
     await ask(a);
-    expect(headerOf((await inboxPage()).html)).toContain('<span class="num">1</span> offene Frage</p>');
+    expect(headerOf((await inboxPage()).html)).toContain('<span class="num">1</span><span class="kpi-l">Offen</span>');
     await ask(a);
-    expect(headerOf((await inboxPage()).html)).toContain('<span class="num">2</span> offene Fragen</p>');
+    expect(headerOf((await inboxPage()).html)).toContain('<span class="num">2</span><span class="kpi-l">Offen</span>');
+  });
+
+  it("counts urgent questions from the database, not from the bounded list", async () => {
+    await env.DB.prepare("DELETE FROM items").run();
+    const a = await agent();
+    await ask(a, { urgent: true });
+    await ask(a, { urgent: true });
+    await ask(a);
+    const head = headerOf((await inboxPage()).html);
+    expect(head).toContain('<span class="num">2</span><span class="kpi-l"><span class="dot dot-urgent" aria-hidden="true"></span>Dringend</span>');
+  });
+
+  it("lists connected agents without open questions as idle rows with 0", async () => {
+    const quiet = await makeStaticToken();
+    const response = await call("/inbox", { headers: await ownerHeaders() }, staticEnv(quiet));
+    const head = headerOf(await response.text());
+    expect(head).toContain(`<li class="idle"><strong>0</strong> ${quiet.label}<span class="meta">noch nie abgeholt</span></li>`);
   });
 
   it("keeps one pickup row per connection however often it checks", async () => {
@@ -504,5 +522,43 @@ describe("bounded lists", () => {
     expect(tabCounts(html).offen).toBe(total);
     expect(html).toContain(`<span class="num">${total}</span>`);
     await env.DB.prepare("DELETE FROM items WHERE connection_id LIKE 'agents-%'").run();
+  });
+});
+
+describe("weeklyQuestionCounts", () => {
+  const WEEK = 604_800_000;
+  it("buckets items into 8 weekly slots (oldest first) and ignores anything past the cutoff", async () => {
+    const conn = `wk-${crypto.randomUUID().slice(0, 8)}`;
+    const now = 100 * WEEK;
+    const stmt = env.DB.prepare(
+      `INSERT INTO items (id, connection_id, label, question, context, fingerprint, status, created_at)
+       VALUES (?1, ?2, ?2, 'q', 'c', ?3, 'open', ?4)`,
+    );
+    const at = [now - 1_000, now - 2_000, now - WEEK - 1_000, now - 7 * WEEK - 1_000, now - 8 * WEEK + 1_000, now - 8 * WEEK, now - 9 * WEEK];
+    await env.DB.batch(at.map((t, i) => stmt.bind(crypto.randomUUID(), conn, `${conn}-fp-${i}`, t)));
+    const series = (await weeklyQuestionCounts(env.DB, now)).get(conn)!;
+    // newest week: 2; one week back: 1; 7 weeks back (index 0): 2 (now-7w-1s and now-8w+1s); exactly 8w old and older: dropped.
+    expect(series).toEqual([2, 0, 0, 0, 0, 0, 1, 2]);
+    expect((await weeklyQuestionCounts(env.DB, now)).get("no-such-connection")).toBeUndefined();
+    await env.DB.prepare("DELETE FROM items WHERE connection_id = ?1").bind(conn).run();
+  });
+});
+
+describe("agentRows", () => {
+  const inbox = (perAgent: { connectionId: string; label: string; count: number }[]) =>
+    ({ active: [], activeTotal: 0, urgentTotal: 0, snoozed: [], snoozedTotal: 0, perAgent, history: [] }) as Inbox;
+  it("appends idle connections after the ones with open questions", () => {
+    const rows = agentRows(inbox([{ connectionId: "a", label: "alpha", count: 2 }]), [
+      { id: "a", label: "alpha" },
+      { id: "z", label: "zeta" },
+      { id: "b", label: "beta" },
+    ]);
+    expect(rows.map((r) => `${r.label}:${r.count}`)).toEqual(["alpha:2", "beta:0", "zeta:0"]);
+  });
+  it("adds no idle rows when the bounded breakdown is full", () => {
+    const full = Array.from({ length: PER_AGENT_LIMIT }, (_, i) => ({ connectionId: `c${i}`, label: `l${i}`, count: 1 }));
+    const rows = agentRows(inbox(full), [{ id: "beyond", label: "beyond" }]);
+    expect(rows).toHaveLength(PER_AGENT_LIMIT);
+    expect(rows.some((r) => r.connectionId === "beyond")).toBe(false);
   });
 });

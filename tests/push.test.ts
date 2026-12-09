@@ -308,9 +308,9 @@ describe("inbox page and PWA assets", () => {
     expect(s.html).not.toContain('id="push-toggle"');
   });
 
-  it("serves manifest and icons publicly (no Access JWT), with strict headers and a long cache", async () => {
+  it("serves manifest and icons publicly (no Access JWT), with strict headers (manifest revalidated, icons long-cached)", async () => {
     const manifest = await call("/app/manifest.webmanifest");
-    expect(manifest.headers.get("Cache-Control")).toContain("max-age=86400");
+    expect(manifest.headers.get("Cache-Control")).toBe("public, no-cache");
     expect(manifest.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
     expect(manifest.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect((await manifest.json() as any).scope).toBe("/inbox");
@@ -366,7 +366,7 @@ describe("inbox page and PWA assets", () => {
     const t = await makeStaticToken();
     const created = await tool(t.token, "ask", { question: "Anker?", context: "c" }, staticEnv(t));
     const s = await pushSession(vapidEnv);
-    expect(s.html).toContain(`<article class="item" id="item-${created.data.id}">`);
+    expect(s.html).toContain(`<article class="item" id="item-${created.data.id}" tabindex="-1">`);
   });
 });
 

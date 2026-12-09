@@ -14,6 +14,8 @@ export interface Env {
   /** Injected by the OAuth provider library into the default handler's env. */
   OAUTH_PROVIDER: OAuthHelpers;
 
+  /** UI language for everything the human sees: `en` (default) or `de`. Anything else means `en`. Agent-facing text is always English. */
+  UI_LANG?: string;
   /** Origin clients and browsers use, e.g. `https://postfach.example.com` (no path, no trailing slash). */
   PUBLIC_ORIGIN?: string;
   /** Cloudflare Access team domain, `<team>.cloudflareaccess.com`. */

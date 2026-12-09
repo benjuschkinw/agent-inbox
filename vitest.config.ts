@@ -22,6 +22,8 @@ export default defineConfig({
             ACCESS_TEAM_DOMAIN: "test-team.cloudflareaccess.com",
             ACCESS_AUD: "test-audience-tag",
             ACCESS_ALLOWED_EMAILS: "owner@example.com, Second@Example.com",
+            // The suite asserts the German UI copy; tests/i18n.test.ts overrides this per call.
+            UI_LANG: "de",
           },
         },
       };

@@ -12,7 +12,7 @@ web app (one tap on a suggested option, free text, or voice), and the agent pick
 - **Runs on your own Cloudflare account**, on the free tiers at personal volume: one Worker, D1, KV, optional Workers AI
   (speech-to-text). No third-party service sees your questions.
 
-The web app is in German (labels, push texts); the code and docs are in English.
+The web app is in English by default; set the Worker var `UI_LANG = "de"` (see `wrangler.example.jsonc`) for German labels, push texts and voice transcription. One language per deployment, no per-request negotiation. UI labels are quoted in English below; the German texts are in `src/i18n.ts`. Everything agents receive (MCP tool results, errors, instructions) is always English; the code and docs are English too.
 
 ## How it works
 
@@ -60,7 +60,7 @@ Then, by hand:
    Until then the inbox stays closed (it fails closed, it does not fall open).
 2. **Check:** `https://<host>/inbox` asks for the Access login; `curl -i https://<host>/mcp` returns 401 with a
    `WWW-Authenticate` header.
-3. **Install the app on your phone:** open `/inbox`, add it to the home screen, tap "Benachrichtigungen einschalten"
+3. **Install the app on your phone:** open `/inbox`, add it to the home screen, tap "Turn on notifications"
    ([details](#push-benachrichtigungen)).
 4. **Connect your agents** ([below](#connecting-agents)).
 
@@ -69,6 +69,9 @@ migrations before deploying, otherwise new code meets an old schema and answers 
 `wrangler.jsonc` is yours and `npm run setup` keeps it, so compare it with `wrangler.example.jsonc` after a pull and
 copy new bindings by hand. Since the security update this means the `ratelimits` entry (`OAUTH_RATE_LIMITER`); without
 it the Worker runs but skips the per-IP limit.
+The UI language is chosen by `UI_LANG` (`vars` in `wrangler.jsonc`, default `en`). Nothing is required on update, but a
+missing `UI_LANG` means English: if your existing deployment was German, add `"vars": { "UI_LANG": "de" }` to your
+`wrangler.jsonc` or its UI, push texts and voice transcription switch to English on the next deploy.
 
 ## Connecting agents
 
@@ -127,27 +130,27 @@ A static token must carry at least 32 random bytes, e.g. `openssl rand -base64 3
 
 ## Disconnecting an agent
 
-`/inbox/connections` (Access-protected) lists all connections with their last pickup. "Trennen" on an OAuth connection
+`/inbox/connections` (Access-protected) lists all connections with their last pickup. "Disconnect" on an OAuth connection
 (with confirmation checkbox) revokes all its grants, withdraws its open questions, clears its jobs and deletes the
 connection; already issued access tokens stop working immediately because `/mcp` requires the connection to exist.
 Static-token connections have no button: remove their entry from `STATIC_TOKEN_HASHES` and set the secret again.
-If revoking fails partway the page says "Trennen unvollständig"; the connection stays and a retry revokes the remaining grants.
+If revoking fails partway the page says "Disconnect incomplete"; the connection stays and a retry revokes the remaining grants.
 Operator fallback if the UI is unavailable: delete the `connections` row in D1 (this alone cuts all OAuth access for that
 connection) and optionally the `grant:<connectionId>:*` keys in the `OAUTH_KV` namespace.
 
 ## Push-Benachrichtigungen
 
-A new question (not an identical re-ask) sends a Web Push to every subscribed device: title "<connection label> fragt dich"
-("Dringend: <label> fragt dich" for `urgent` questions), body "Tippen zum Antworten.". The question text is deliberately not part of it (lock screen). Tapping opens `/inbox`
+A new question (not an identical re-ask) sends a Web Push to every subscribed device: title "<connection label> is asking you"
+("Urgent: <label> is asking you" for `urgent` questions), body "Tap to answer." (German with `UI_LANG = "de"`: "<label> fragt dich", "Dringend: ", "Tippen zum Antworten."). The question text is deliberately not part of it (lock screen). Tapping opens `/inbox`
 at that item.
 
 1. `npm run setup` stores a key pair. By hand: `npm run vapid` prints the three values (nothing is stored); set them with
    `npx wrangler secret put VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Never commit real keys. Changing the
    keys later disconnects every subscribed device.
 2. iPhone (iOS 16.4 or newer): open `/inbox` in Safari, Share, "Zum Home-Bildschirm", open the new app icon, tap
-   "Benachrichtigungen einschalten" and allow. Push only works in the installed home-screen app, not in a Safari tab.
+   "Turn on notifications" and allow. Push only works in the installed home-screen app, not in a Safari tab.
    Desktop browsers work directly from the page.
-3. At most 10 devices; "ausschalten" removes the device. Subscriptions the push service reports as gone (404/410) are
+3. At most 10 devices; "Turn off notifications" removes the device. Subscriptions the push service reports as gone (404/410) are
    deleted automatically.
 
 Implementation notes: RFC 8291 encryption and RFC 8292 VAPID are done with WebCrypto only (no dependency). The service
@@ -159,12 +162,12 @@ endpoints on known push services (`fcm.googleapis.com`, `updates.push.services.m
 `*.notify.windows.com`, `*.push.apple.com`), because the Worker later fetches that URL. The inbox CSP adds only
 `script-src`, `worker-src`, `manifest-src`, `connect-src`, `img-src` (all `'self'`); there is still no inline script.
 
-## Spracheingabe (Voice-Button)
+## Voice input (voice button)
 
-Each open question has a "Sprechen" button next to the answer field: tap, speak, tap "Fertig" (auto-stop after 90 s).
+Each open question has a "Speak" button next to the answer field: tap, speak, tap "Done" (auto-stop after 90 s).
 The browser records with `MediaRecorder`, posts the audio to `POST /inbox/transcribe`, the Worker transcribes it with
-Workers AI (`@cf/openai/whisper-large-v3-turbo`, language German) and the text is appended to that item's textarea. It
-never submits: you review/edit and press "Antworten senden" yourself. The button is hidden where `MediaRecorder` or
+Workers AI (`@cf/openai/whisper-large-v3-turbo`, language `en` or `de` following `UI_LANG`) and the text is appended to that item's textarea. It
+never submits: you review/edit and press "Send answers" yourself. The button is hidden where `MediaRecorder` or
 `getUserMedia` is missing, and not rendered at all when the `AI` binding is absent (the route then answers 503).
 
 - Same protection as the push routes: Access owner check, Origin check and the double-submit CSRF token; only `audio/*`
@@ -179,33 +182,33 @@ never submits: you review/edit and press "Antworten senden" yourself. The button
   that should not be reached, but check the current Workers AI pricing page. Tests mock `env.AI` and never call Workers AI.
 - iPhone: only works in Safari or the installed home-screen app after allowing the microphone once.
 
-## Job status ("Läuft gerade")
+## Job status ("Running" tab)
 
 Agents report long-running or recurring work themselves, so you see what runs in parallel.
 
 - `report_status` `{job, title, state, schedule?, note?, next_run_at?}`: upsert by a stable `job` key (1-64 chars of
-  `A-Za-z0-9._-`). `state` is `running`, `ok`, `failed`, `waiting` or `paused`; `schedule` is free text (e.g. "täglich 7:00");
+  `A-Za-z0-9._-`). `state` is `running`, `ok`, `failed`, `waiting` or `paused`; `schedule` is free text (e.g. "daily 7:00");
   `next_run_at` is an ISO 8601 date-time with offset. Each call replaces the whole entry (omitted optional fields are cleared).
   No push notification is sent. Agents call it at the start and end of each run (the MCP `initialize` instructions say so).
 - `clear_status` `{job}`: removes one of the caller's own jobs. A connection can only ever read, change or clear its own jobs.
 - Limits: 30 distinct jobs per connection (further new keys get a tool error until one is cleared), 600 reports per
   connection and clock hour (counted in `job_report_usage`: numbers only). Jobs without a report for 30 days are deleted
   by the daily Cron Trigger.
-- `/inbox` shows them under "Läuft gerade", grouped by connection label, with state badge, schedule, "zuletzt gemeldet
-  vor X", "nächster Lauf" and note. A job is marked **überfällig** when `next_run_at` is more than 1 hour in the past and
-  **keine Meldung seit X Tagen** when the last report is older than 2 days and no `next_run_at` is set. Failed and
+- `/inbox` shows them on the "Running" tab, grouped by connection label, with state badge, schedule, "reported
+  X ago", "next run" and note. A job is marked **overdue** when `next_run_at` is more than 1 hour in the past and
+  **silent for X days** when the last report is older than 2 days and no `next_run_at` is set. Failed and
   overdue jobs sort first. The history of answered/closed questions is now collapsed in a `<details>` block.
 
-## Inbox: Sammel-Antworten, Später, Dashboard
+## Inbox: bulk answers, Later, dashboard
 
-`ask` takes optional fields next to `question`, `context` (shown as "Was passiert ist"), `options` and `recommendation`:
+`ask` takes optional fields next to `question`, `context` (shown as "What happened"), `options` and `recommendation`:
 
 | Field | Meaning |
 | --- | --- |
 | `why` (max 1000) | "Warum ich frage" |
-| `recommendation_reason` (max 500) | reason for the recommendation; needs `recommendation`. Shown in the box "So würde ich antworten" |
-| `tag` (max 60) | short label, e.g. "Nordwerk · Erstgespräch" |
-| `urgent` (boolean) | only for real time pressure: sorts first, labelled "dringend", push title "Dringend: ..." (still no question text) |
+| `recommendation_reason` (max 500) | reason for the recommendation; needs `recommendation`. Shown in the box "How I would answer" |
+| `tag` (max 60) | short label, e.g. "Acme · Intro call" |
+| `urgent` (boolean) | only for real time pressure: sorts first, labelled "Urgent", push title "Urgent: ..." (still no question text) |
 
 Identical re-asks stay idempotent. An `ask` without the new fields keeps the fingerprint it had before, so open items
 created earlier still deduplicate; any new field makes a different question.
@@ -214,13 +217,13 @@ created earlier still deduplicate; any new field makes a different question.
 of open questions, per agent the open count and "zuletzt abgeholt vor X" (the last `check_answers` call of that connection,
 kept in `connection_pickups`; rows unused for 90 days are purged by the daily Cron Trigger).
 
-- **Bulk answering:** all questions of a tab are one form posting to `POST /inbox/answers` ("Antworten senden", sticky at the
-  bottom). Per question: option radios, free text, voice button. Untouched questions are skipped. "Alle Vorschläge
-  übernehmen" (JS, `/inbox/bulk.js`) selects the recommended option where the recommendation equals an option and nothing is
+- **Bulk answering:** all questions of a tab are one form posting to `POST /inbox/answers` ("Send answers", sticky at the
+  bottom). Per question: option radios, free text, voice button. Untouched questions are skipped. "Accept all
+  suggestions" (JS, `/inbox/bulk.js`) selects the recommended option where the recommendation equals an option and nothing is
   selected yet; it never submits. Everything is validated first (one bad item changes nothing); answers are then written by
   conditional UPDATEs, so answers stay immutable and questions already answered or withdrawn are only reported in the
   summary. At most 50 filled-in questions and 1 MiB per request. The old single-answer endpoint `/inbox/answer` is gone.
-- **Später:** the checkbox "Später" parks a question (`items.snoozed_at`); "Zurückholen" on the Später tab brings it back.
+- **Later:** the checkbox "Later" parks a question (`items.snoozed_at`); "Bring back" on the Later tab brings it back.
   The status stays `open`, so agents are unaffected; `check_answers` marks such items with `snoozed: true`. A parked
   question can still be answered. Parked questions are not counted in the header.
 
