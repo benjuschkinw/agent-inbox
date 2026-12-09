@@ -228,8 +228,9 @@ created earlier still deduplicate; any new field makes a different question.
 in each tab) and a dashboard header: a KPI strip (Open, Urgent, Later) and one row per connected agent with its open count
 and "last picked up X ago" (the last `check_answers` call of that connection, kept in `connection_pickups`; rows unused
 for 90 days are purged by the daily Cron Trigger). Agents with nothing open are listed too, greyed out with 0, so you can
-see at a glance which agents are connected at all (the list is bounded: it loads at most 200 connections, and with 200 or
-more agents that have open questions, idle ones are left out rather than shown with a possibly wrong 0). Each question card shows a dot next to the agent label
+see at a glance which agents are connected at all (the list is bounded: idle rows come from at most 200 OAuth connections
+plus the static-token connections, and once 200 agents have open questions, idle ones are left out rather than shown
+with a possibly wrong 0). Each question card shows a dot next to the agent label
 (orange for urgent questions) and, when the agent sent them, the "Urgent" pill, context, "Why I'm asking", the
 recommendation with its reason, and the matching option marked "Recommended".
 `/inbox/connections` shows each connection with an 8-week sparkline of its questions.
