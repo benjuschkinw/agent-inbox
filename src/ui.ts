@@ -28,13 +28,14 @@ import {
   type Status,
 } from "./store";
 import { isOAuthConnectionId, isValidLabel, newOAuthConnectionId, readBoundedText, slugifyLabel, staticConnectionId } from "./util";
+import { OVERDUE_AFTER_MS, STALE_AFTER_MS, dashboardVersion } from "./version";
 import { LIMITS, isItemId, validateAnswerText, type JobState } from "./validate";
 
 /**
  * Human-facing routes (server-rendered UI in the language of UI_LANG, English by default; the only client script is push.js and voice.js on the inbox page):
  *   GET  /inbox          dashboard header + tabs (?tab=offen|spaeter|laeuft|verlauf): open questions, snoozed, running jobs (report_status), history
  *   POST /inbox/answers  bulk form: answer, snooze ("Später") or bring back several questions at once
- *   /inbox/manifest.webmanifest, sw.js, push.js, voice.js, bulk.js, icon-N.png, POST /inbox/push/(un)subscribe, POST /inbox/transcribe  (src/pwa.ts)
+ *   /inbox/manifest.webmanifest, sw.js, push.js, voice.js, bulk.js, icon-N.png, version (GET, change check), POST /inbox/push/(un)subscribe, POST /inbox/transcribe  (src/pwa.ts)
  *   GET/POST /authorize  OAuth consent (client approval + connection label)
  * Every route requires a verified Cloudflare Access identity. Agent bearer tokens are never read here.
  */
@@ -212,10 +213,6 @@ function jobStateLabel(m: Messages, state: JobState): string {
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
-/** next_run_at more than this far in the past counts as overdue. */
-const OVERDUE_AFTER_MS = HOUR;
-/** No report for this long (and no next_run_at) counts as stale. */
-const STALE_AFTER_MS = 2 * DAY;
 
 /** Relative "X ago" for a past duration, in the UI language. */
 function ago(m: Messages, ms: number): string {
@@ -321,21 +318,28 @@ function renderFlash(m: Messages, params: URLSearchParams): string {
   return parts.length > 0 ? `<p class="notice">${esc(parts.join(" "))}</p>` : "";
 }
 
-/** KPI strip (open / urgent / later) plus the count per agent and when each agent last read its answers. */
-/** Every connected agent: those with open questions first (by count), then the idle ones (0 open) by label. */
-export function agentRows(inbox: Inbox, connections: { id: string; label: string }[]): { connectionId: string; label: string; count: number }[] {
+/**
+ * Every connected agent: those with open questions first (by count), then the idle ones (0 open) by label.
+ * A static status-only token that has never picked up answers is no agent that asks or reads: its idle
+ * row would only duplicate the real agent next to it ("0 ... never picked up"), so it is left out.
+ */
+export function agentRows(
+  inbox: Inbox,
+  connections: { id: string; label: string; static?: boolean }[],
+  pickups: ReadonlyMap<string, number> = new Map(),
+): { connectionId: string; label: string; count: number }[] {
   // A full (bounded) breakdown may omit agents that have open questions: then a missing entry
   // does not prove 0 open, so idle rows are only added when the breakdown is complete.
   if (inbox.perAgent.length >= PER_AGENT_LIMIT) return inbox.perAgent;
   const listed = new Set(inbox.perAgent.map((a) => a.connectionId));
   const idle = connections
-    .filter((c) => !listed.has(c.id))
+    .filter((c) => !listed.has(c.id) && !(c.static === true && !pickups.has(c.id)))
     .sort((a, b) => a.label.localeCompare(b.label))
     .map((c) => ({ connectionId: c.id, label: c.label, count: 0 }));
   return [...inbox.perAgent, ...idle];
 }
 
-function renderDashboard(m: Messages, inbox: Inbox, connections: { id: string; label: string }[], pickups: Map<string, number>, now: number): string {
+function renderDashboard(m: Messages, inbox: Inbox, connections: { id: string; label: string; static?: boolean }[], pickups: Map<string, number>, now: number): string {
   const total = inbox.activeTotal;
   const urgent = inbox.urgentTotal;
   const kpi = `<div class="kpi">
@@ -344,7 +348,7 @@ function renderDashboard(m: Messages, inbox: Inbox, connections: { id: string; l
 <div><span class="num">${inbox.snoozedTotal}</span><span class="kpi-l">${esc(m.kpiLater)}</span></div>
 </div>`;
   const zero = total === 0 ? `\n<p class="big">${esc(m.zeroOpen)}</p>` : "";
-  const rows = agentRows(inbox, connections).map(({ connectionId, label, count }) => {
+  const rows = agentRows(inbox, connections, pickups).map(({ connectionId, label, count }) => {
     const picked = pickups.get(connectionId);
     return `<li${count === 0 ? ' class="idle"' : ""}><strong>${count}</strong> ${esc(label)}<span class="meta">${picked === undefined ? esc(m.neverPicked) : esc(m.lastPicked(ago(m, now - picked)))}</span></li>`;
   });
@@ -354,6 +358,9 @@ function renderDashboard(m: Messages, inbox: Inbox, connections: { id: string; l
 async function renderInbox(request: Request, env: Env, email: string, url: URL): Promise<Response> {
   const lang = langOf(env);
   const m = messagesFor(lang);
+  // Read first: a change between this and the queries below only costs one extra refresh, while the
+  // other order could stamp old data with a newer version and never refresh.
+  const version = await dashboardVersion(env);
   const [inbox, jobs, pickups, oauth] = await Promise.all([
     listInbox(env.DB),
     listJobs(env.DB, Date.now() - OVERDUE_AFTER_MS),
@@ -362,7 +369,7 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
   ]);
   const connections = [
     ...oauth.map((c) => ({ id: c.id, label: c.label })),
-    ...[...staticLabels(env.STATIC_TOKEN_HASHES)].map((label) => ({ id: staticConnectionId(label), label })),
+    ...[...staticLabels(env.STATIC_TOKEN_HASHES)].map((label) => ({ id: staticConnectionId(label), label, static: true })),
   ];
   const { history } = inbox;
   const now = Date.now();
@@ -429,7 +436,7 @@ ${pushBox}
 ${pushScript}
 <p class="meta">${esc(m.signedInAs)} ${esc(email)} · <a href="/inbox?tab=${tab}">${esc(m.refresh)}</a> · <a href="/inbox/connections">${esc(m.connections)}</a></p>
 </footer>${scripts}`;
-  return htmlResponse(lang, m.appName, body, { extraHeaders: csrfCookieHeaders(csrf.setCookie), pwa: true, head: pwaHead(m, lang) });
+  return htmlResponse(lang, m.appName, body, { extraHeaders: csrfCookieHeaders(csrf.setCookie), pwa: true, head: `${pwaHead(m, lang)}<meta name="pf-version" content="${esc(version)}">\n` });
 }
 
 const ITEM_FIELD = /^(choice|text|later|back)-([0-9a-f-]{36})$/;

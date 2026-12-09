@@ -5,6 +5,7 @@ import { securityHeaders } from "./html";
 import { langOf, messagesFor, messagesOf, type Lang, type ScriptMessages } from "./i18n";
 import { MAX_SUBSCRIPTIONS, decodeAuthSecret, decodeP256dh, deleteSubscription, isAllowedPushEndpoint, saveSubscription } from "./push";
 import { readBoundedBytes, readBoundedText } from "./util";
+import { dashboardVersion } from "./version";
 
 /**
  * PWA assets and push subscription routes. All of them live under /inbox/ so the path-scoped
@@ -22,7 +23,7 @@ export const MAX_VOICE_PER_DAY = 200;
 const WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo";
 
 /** Protected: the caller verifies Cloudflare Access first. */
-export const PWA_PATHS = new Set(["/inbox/sw.js", "/inbox/push.js", "/inbox/voice.js", "/inbox/bulk.js", "/inbox/transcribe", "/inbox/push/subscribe", "/inbox/push/unsubscribe"]);
+export const PWA_PATHS = new Set(["/inbox/sw.js", "/inbox/push.js", "/inbox/voice.js", "/inbox/bulk.js", "/inbox/version", "/inbox/transcribe", "/inbox/push/subscribe", "/inbox/push/unsubscribe"]);
 
 /**
  * Public by design (no Access check): iOS and Chrome may fetch the manifest and icons without
@@ -213,9 +214,40 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
   document.addEventListener("pf-busy", () => {
     if (pending && !isBusy()) refresh(pending.hash, pending.gotoOffen);
   });
+  // Reload only when something changed: the server stamps the page with a fingerprint of its data
+  // (meta pf-version) and /inbox/version returns the current one. A failed check (offline, expired
+  // Access session) does nothing; the next one tries again.
+  const meta = document.querySelector('meta[name="pf-version"]');
+  const knownVersion = meta ? meta.getAttribute("content") || "" : "";
+  let checking = false;
+  const checkVersion = async () => {
+    if (document.visibilityState !== "visible" || checking) return;
+    // A refresh that had to wait (recording, or the draft could not be stored) is retried here; it
+    // reloads once the obstacle is gone, whether or not the data changed (a tapped notification wants its question).
+    if (pending) {
+      if (!isBusy()) refresh(pending.hash, pending.gotoOffen);
+      return;
+    }
+    if (!knownVersion) return;
+    checking = true;
+    try {
+      const response = await fetch("/inbox/version", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (data && typeof data.v === "string" && data.v !== "" && data.v !== knownVersion) refresh(location.hash);
+    } catch (e) {
+      /* offline or signed out: keep the page as it is */
+    } finally {
+      checking = false;
+    }
+  };
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && Date.now() - loadedAt >= 30000) refresh(location.hash);
+    if (document.visibilityState !== "visible") return;
+    // Relative times ("5 min ago") go stale, so a page left for a long time reloads even when the data is the same.
+    if (Date.now() - loadedAt >= 600000) refresh(location.hash);
+    else checkVersion();
   });
+  setInterval(checkVersion, 15000);
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("message", (event) => {
       const data = event.data;
@@ -675,6 +707,8 @@ export async function handlePwa(request: Request, env: Env, path: string): Promi
       return assetResponse(voiceScript(js), "text/javascript; charset=utf-8");
     case "/inbox/bulk.js":
       return assetResponse(BULK_SCRIPT, "text/javascript; charset=utf-8");
+    case "/inbox/version":
+      return assetResponse(JSON.stringify({ v: await dashboardVersion(env) }), "application/json; charset=utf-8");
   }
   return json(404, { error: messagesOf(env).notFound });
 }
