@@ -301,10 +301,10 @@ describe("inbox page and PWA assets", () => {
     expect(csp).not.toContain("unsafe-eval");
   });
 
-  it("says push is not configured instead of loading the script", async () => {
+  it("says push is not configured, but still loads the script that refreshes the page", async () => {
     const s = await pushSession({});
     expect(s.html).toContain("nicht eingerichtet");
-    expect(s.html).not.toContain("push.js");
+    expect(s.html).toContain('<script src="/inbox/push.js" defer></script>'); // returning to the app still refreshes
     expect(s.html).not.toContain('id="push-toggle"');
   });
 
@@ -348,7 +348,7 @@ describe("inbox page and PWA assets", () => {
       } else {
         expect(source).toContain('addEventListener("visibilitychange"');
         expect(source).toContain('location.replace("/inbox?t="'); // real load, not a fragment jump
-        expect(source).toContain("if (isBusy() || (!discard && hasInput()))");
+        expect(source).toContain("if (!saveDraft()) {"); // a started answer is stored, not lost
       }
     }
     for (const size of [180, 192, 512]) {
