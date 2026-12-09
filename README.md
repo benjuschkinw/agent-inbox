@@ -132,7 +132,7 @@ Nothing deployment-specific is committed. Set these as Worker secrets (`wrangler
 | `VAPID_PRIVATE_KEY` | Optional (Web Push). base64url of the 32-byte private scalar. Secret. |
 | `VAPID_SUBJECT` | Optional (Web Push). `mailto:you@example.com` or an `https:` URL; push services use it to reach you. |
 
-Push is enabled only when all three VAPID values are present and valid; otherwise the inbox says "nicht konfiguriert"
+Push is enabled only when all three VAPID values are present and valid; otherwise the inbox says "Notifications are not set up on the server."
 and everything else works as before.
 
 Static token: `TOKEN=$(openssl rand -hex 32); printf %s "$TOKEN" | shasum -a 256`. Store the token in your password
@@ -228,8 +228,10 @@ created earlier still deduplicate; any new field makes a different question.
 in each tab) and a dashboard header: a KPI strip (Open, Urgent, Later) and one row per connected agent with its open count
 and "last picked up X ago" (the last `check_answers` call of that connection, kept in `connection_pickups`; rows unused
 for 90 days are purged by the daily Cron Trigger). Agents with nothing open are listed too, greyed out with 0, so you can
-see at a glance which agents are connected at all. Each question card shows a status dot per agent, the "Urgent" pill,
-the context, the recommendation with its reason, and the recommended option marked "Recommended".
+see at a glance which agents are connected at all (the list is bounded: with 200 or more agents that have open questions,
+idle ones are left out rather than shown with a possibly wrong 0). Each question card shows a dot next to the agent label
+(orange for urgent questions) and, when the agent sent them, the "Urgent" pill, context, "Why I'm asking", the
+recommendation with its reason, and the matching option marked "Recommended".
 `/inbox/connections` shows each connection with an 8-week sparkline of its questions.
 
 - **Keyboard:** while focus is inside a question, `J`/`K` move to the next/previous question and `1`–`9` pick an option.
@@ -243,7 +245,7 @@ the context, the recommendation with its reason, and the recommended option mark
   summary. At most 50 filled-in questions and 1 MiB per request. The old single-answer endpoint `/inbox/answer` is gone.
 - **Later:** the checkbox "Later" parks a question (`items.snoozed_at`); "Bring back" on the Later tab brings it back.
   The status stays `open`, so agents are unaffected; `check_answers` marks such items with `snoozed: true`. A parked
-  question can still be answered. Parked questions are not counted in the header.
+  question can still be answered. Parked questions count only in the Later KPI, not in Open, Urgent or the per-agent counts.
 
 ## Manual deploy (instead of `npm run setup`)
 
