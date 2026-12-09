@@ -86,7 +86,7 @@ The consent screen opens in your browser behind Access; there you name the conne
   inbox as a ChatGPT app, Codex can reach it through that app too, and its questions then show up under the ChatGPT
   connection. To keep Codex on its own connection, disable that app for Codex in `~/.codex/config.toml`
   (`[apps.<app id>]` with `enabled = false`).
-- **ChatGPT:** add `https://<host>/mcp` as a custom app/connector with OAuth (ChatGPT currently requires developer mode for custom MCP apps). Scheduled tasks and
+- **ChatGPT:** add `https://<host>/mcp` as a custom MCP server (it signs in with OAuth). Scheduled tasks and
   Dots reach the inbox through that same app and therefore the same connection; give them the inbox rules in their
   task text, because they do not read your other agents' instructions. A Dot may first ask you in its chat to confirm
   a request that another agent sent it.
@@ -228,8 +228,8 @@ created earlier still deduplicate; any new field makes a different question.
 in each tab) and a dashboard header: a KPI strip (Open, Urgent, Later) and one row per connected agent with its open count
 and "last picked up X ago" (the last `check_answers` call of that connection, kept in `connection_pickups`; rows unused
 for 90 days are purged by the daily Cron Trigger). Agents with nothing open are listed too, greyed out with 0, so you can
-see at a glance which agents are connected at all (the list is bounded: with 200 or more agents that have open questions,
-idle ones are left out rather than shown with a possibly wrong 0). Each question card shows a dot next to the agent label
+see at a glance which agents are connected at all (the list is bounded: it loads at most 200 connections, and with 200 or
+more agents that have open questions, idle ones are left out rather than shown with a possibly wrong 0). Each question card shows a dot next to the agent label
 (orange for urgent questions) and, when the agent sent them, the "Urgent" pill, context, "Why I'm asking", the
 recommendation with its reason, and the matching option marked "Recommended".
 `/inbox/connections` shows each connection with an 8-week sparkline of its questions.
