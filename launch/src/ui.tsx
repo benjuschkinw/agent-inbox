@@ -1,0 +1,233 @@
+import React from "react";
+import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { MARK } from "./logo";
+import { C, EASE, GRAD, mono, sans } from "./theme";
+
+/** Portrait (9:16) or landscape (16:9). Sizes are authored for a 1080 px short side. */
+export function useLayout() {
+  const { width, height } = useVideoConfig();
+  return { vertical: height > width, width, height };
+}
+
+export const ease = (frame: number, from: number, to: number, out: [number, number] = [0, 1]) =>
+  interpolate(frame, [from, to], out, { easing: EASE, extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+
+/** Calm spring without overshoot. */
+export const rise = (frame: number, fps: number, delay = 0, durationInFrames = 40) =>
+  spring({ frame: frame - delay, fps, config: { damping: 200 }, durationInFrames });
+
+/** Scene wrapper: fades in and out at the edges of its Sequence. */
+export const Scene: React.FC<{ duration: number; fadeIn?: number; fadeOut?: number; children: React.ReactNode }> = ({
+  duration,
+  fadeIn = 14,
+  fadeOut = 14,
+  children,
+}) => {
+  const f = useCurrentFrame();
+  const opacity = Math.min(fadeIn ? ease(f, 0, fadeIn) : 1, fadeOut ? ease(f, duration - fadeOut, duration, [1, 0]) : 1);
+  return <AbsoluteFill style={{ opacity }}>{children}</AbsoluteFill>;
+};
+
+/** Near-black stage with a faint dot grid and vignette. */
+export const Backdrop: React.FC = () => (
+  <AbsoluteFill style={{ background: C.bg }}>
+    <AbsoluteFill
+      style={{
+        backgroundImage: "radial-gradient(rgba(255,255,255,.055) 1.2px, transparent 1.2px)",
+        backgroundSize: "36px 36px",
+        maskImage: "radial-gradient(ellipse at 50% 45%, black 10%, transparent 70%)",
+        WebkitMaskImage: "radial-gradient(ellipse at 50% 45%, black 10%, transparent 70%)",
+      }}
+    />
+  </AbsoluteFill>
+);
+
+/** Soft accent glow behind something. */
+export const Glow: React.FC<{ x?: string; y?: string; size: number; opacity?: number }> = ({ x = "50%", y = "50%", size, opacity = 1 }) => (
+  <div
+    style={{
+      position: "absolute",
+      left: x,
+      top: y,
+      width: size,
+      height: size,
+      transform: "translate(-50%,-50%)",
+      borderRadius: "50%",
+      background: `radial-gradient(circle, ${C.from}66 0%, ${C.to}33 35%, transparent 70%)`,
+      filter: "blur(40px)",
+      opacity,
+    }}
+  />
+);
+
+export const GradientText: React.FC<{ children: React.ReactNode; style?: React.CSSProperties }> = ({ children, style }) => (
+  <span style={{ background: GRAD, WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", ...style }}>{children}</span>
+);
+
+/** The mark, optionally drawn on (progress 0..1) with a blinking cursor. */
+export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; variant?: "gradient" | "mono" }> = ({
+  size,
+  draw = 1,
+  blinkFrame,
+  variant = "gradient",
+}) => {
+  const id = React.useId().replace(/:/g, "");
+  const stroke = variant === "mono" ? C.fg : `url(#${id})`;
+  const cursorOn = blinkFrame === undefined ? 1 : Math.floor(blinkFrame / 32) % 2 === 0 ? 1 : 0.15;
+  const dash = (p: number) => ({ strokeDasharray: 1, strokeDashoffset: 1 - Math.max(0, Math.min(1, p)) });
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" style={{ overflow: "visible" }}>
+      <defs>
+        <linearGradient id={id} x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor={MARK.from} />
+          <stop offset="1" stopColor={MARK.to} />
+        </linearGradient>
+      </defs>
+      <g fill="none" stroke={stroke} strokeWidth={MARK.stroke} strokeLinecap="round" strokeLinejoin="round">
+        <path d={MARK.tray} pathLength={1} style={dash(draw * 1.6)} />
+        <path d={MARK.caret} pathLength={1} style={dash(draw * 2.2 - 0.9)} />
+        <path d={MARK.cursor} pathLength={1} style={{ ...dash(draw * 3 - 2), opacity: cursorOn }} />
+      </g>
+    </svg>
+  );
+};
+
+/** Generic rounded phone, drawn here (no device likeness). `w` is the screen width in px. */
+export const Phone: React.FC<{ w: number; children: React.ReactNode; style?: React.CSSProperties }> = ({ w, children, style }) => {
+  const h = Math.round((w * 844) / 390);
+  const bezel = Math.round(w * 0.035);
+  return (
+    <div
+      style={{
+        position: "absolute",
+        width: w + bezel * 2,
+        height: h + bezel * 2,
+        padding: bezel,
+        borderRadius: w * 0.15,
+        background: "linear-gradient(160deg,#2a2d36,#121319 40%,#0b0c10)",
+        boxShadow: `0 0 0 1.5px rgba(255,255,255,.08), 0 40px 120px rgba(0,0,0,.6), 0 0 160px ${C.from}22`,
+        ...style,
+      }}
+    >
+      <div style={{ position: "relative", width: w, height: h, borderRadius: w * 0.12, overflow: "hidden", background: "#000" }}>
+        {children}
+        <div
+          style={{
+            position: "absolute",
+            top: w * 0.03,
+            left: "50%",
+            width: w * 0.045,
+            height: w * 0.045,
+            transform: "translateX(-50%)",
+            borderRadius: "50%",
+            background: "#000",
+            boxShadow: "0 0 0 1px rgba(255,255,255,.06)",
+          }}
+        />
+      </div>
+    </div>
+  );
+};
+
+export type Line = { text: React.ReactNode; color?: string; at: number; until?: number };
+
+/** Terminal panel. Lines appear at their own frame `at`. */
+export const Terminal: React.FC<{
+  title: string;
+  lines: Line[];
+  width: number;
+  height?: number;
+  font?: number;
+  caret?: boolean;
+  style?: React.CSSProperties;
+}> = ({ title, lines, width, height, font = 24, caret = true, style }) => {
+  const f = useCurrentFrame();
+  const shown = lines.filter((l) => f >= l.at && (l.until === undefined || f < l.until));
+  return (
+    <div
+      style={{
+        position: "absolute",
+        width,
+        height,
+        borderRadius: 22,
+        background: "rgba(13,15,20,.88)",
+        boxShadow: "0 0 0 1.5px rgba(255,255,255,.07), 0 30px 90px rgba(0,0,0,.5)",
+        fontFamily: mono,
+        fontSize: font,
+        lineHeight: 1.55,
+        color: C.fg,
+        overflow: "hidden",
+        ...style,
+      }}
+    >
+      <div style={{ padding: `${font * 0.6}px ${font * 1.2}px`, borderBottom: `1px solid ${C.line}`, color: C.muted, fontSize: font * 0.8 }}>{title}</div>
+      <div style={{ padding: `${font * 0.8}px ${font * 1.2}px`, whiteSpace: "pre" }}>
+        {shown.map((l, i) => (
+          <div key={i} style={{ color: l.color ?? C.fg, opacity: ease(f, l.at, l.at + 10) }}>
+            {l.text}
+            {caret && i === shown.length - 1 ? <Caret size={font} /> : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+export const Caret: React.FC<{ size: number }> = ({ size }) => {
+  const f = useCurrentFrame();
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        width: size * 0.55,
+        height: size * 1.05,
+        marginLeft: size * 0.15,
+        verticalAlign: "-0.18em",
+        background: C.fg,
+        opacity: Math.floor(f / 32) % 2 === 0 ? 0.9 : 0,
+      }}
+    />
+  );
+};
+
+/** Expanding ring for a tap at (x, y). */
+export const Tap: React.FC<{ x: number; y: number; at: number; size?: number }> = ({ x, y, at, size = 70 }) => {
+  const f = useCurrentFrame();
+  if (f < at - 8 || f > at + 40) return null;
+  const press = ease(f, at - 8, at, [0, 1]) * ease(f, at + 6, at + 24, [1, 0]);
+  const ring = ease(f, at, at + 36);
+  return (
+    <>
+      <div
+        style={{
+          position: "absolute",
+          left: x - size / 2,
+          top: y - size / 2,
+          width: size,
+          height: size,
+          borderRadius: "50%",
+          background: "rgba(255,255,255,.35)",
+          opacity: press,
+          transform: `scale(${0.7 + press * 0.3})`,
+        }}
+      />
+      <div
+        style={{
+          position: "absolute",
+          left: x - size / 2,
+          top: y - size / 2,
+          width: size,
+          height: size,
+          borderRadius: "50%",
+          border: "3px solid rgba(255,255,255,.7)",
+          opacity: 1 - ring,
+          transform: `scale(${1 + ring * 1.2})`,
+        }}
+      />
+    </>
+  );
+};
+
+export const Headline: React.FC<{ children: React.ReactNode; size: number; style?: React.CSSProperties }> = ({ children, size, style }) => (
+  <div style={{ fontFamily: sans, fontWeight: 600, fontSize: size, letterSpacing: "-0.035em", lineHeight: 1.08, color: C.fg, ...style }}>{children}</div>
+);
