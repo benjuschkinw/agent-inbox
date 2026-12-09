@@ -1,27 +1,62 @@
 # agent-inbox
 
-A human-in-the-loop inbox for AI agents. When an agent (ChatGPT, Claude, Claude Code, Codex, any MCP client) is blocked
-on a decision only you can make, it calls the MCP tool `ask`. You get a push notification on your phone, answer in a small
-web app (one tap on a suggested option, free text, or voice), and the agent picks the answer up with `check_answers`.
+**Your AI agents ask. You answer from your phone.**
+
+When Claude Code, Codex, ChatGPT or any other MCP client is blocked on a decision only you can make, it calls `ask`.
+You get a push notification, answer in a phone-first inbox (one tap on a suggested option, free text, or voice), and
+the agent picks up your answer and carries on.
+
+<p align="center"><img src="docs/hero.png" width="760" alt="agent-inbox on desktop (light mode) and on a phone (dark mode): three open questions from claude-code, codex and chatgpt, a KPI strip and an urgent question card"></p>
+<p align="center"><sub>Demo data. The app follows your system's light or dark mode.</sub></p>
+
+**Works with** Claude Code · Codex · ChatGPT (including scheduled tasks and Dots) · any MCP client that supports remote
+servers with OAuth, or a static token.
+
+[Quickstart](#quickstart) · [How it works](#how-it-works) · [Connecting agents](#connecting-agents) · [Security](SECURITY.md)
+
+### Why
+
+Agents that run on their own still hit decisions that need you: a deploy window, a license, a meeting. Without a place
+to ask, they stall in a terminal you are not watching, or guess. agent-inbox gives every agent one channel to ask and
+gives you one inbox, on your phone, to answer all of them.
+
+### Highlights
 
 - **One inbox for all your agents**, each as its own named connection (OAuth 2.1 consent, or a static token for CLIs).
-- **Questions that make sense on a phone**: context, "why I ask", options and a recommendation with its reason.
-- **Answer many at once**, park questions for later, see what each agent is running right now (`report_status`).
+- **Built for the phone**: push notifications, context written to be read without the original chat, "Why I'm asking",
+  a recommendation with its reason, and one-tap options. Voice input if you prefer talking.
+- **Answer many at once**, park questions for later, and see what each agent is running right now.
 - **Safe by design**: there is no answer tool, and every tool says an answer is information, never authorization to
   send, delete, merge or deploy. The inbox sits behind Cloudflare Access *and* verifies the Access JWT itself.
 - **Runs on your own Cloudflare account**, on the free tiers at personal volume: one Worker, D1, KV, optional Workers AI
-  (speech-to-text). No third-party service sees your questions.
+  (speech-to-text). No third-party service sees your questions. (Cloudflare Zero Trust asks for a payment method even on
+  its free plan.)
 
-<p align="center"><img src="docs/inbox.png" alt="The inbox with three open questions from claude-code, codex and chatgpt: a KPI strip, per-agent counts, and an urgent question with context, a recommendation and option cards" width="640"></p>
-<p align="center"><sub>Demo data. Light and dark mode follow the system setting.</sub></p>
+### What makes it different
+
+It is not a chat bridge or a desktop notifier. Agents send structured decisions (context, options, a recommendation),
+you answer them in a real inbox with push notifications and bulk answers, and each answer goes back to exactly the
+agent that asked. It is built for people who run several agents at once.
+
+| Answering a question | Seeing what agents run |
+| --- | --- |
+| <img src="docs/inbox.png" width="400" alt="A question card: urgent label, context, why the agent asks, a recommendation with its reason, option cards with one marked Recommended"> | <img src="docs/running.png" width="400" alt="The Running tab: jobs grouped by agent with states failed, waiting, running and succeeded, schedules and next runs"> |
 
 The web app is in English by default; set the Worker var `UI_LANG = "de"` (see `wrangler.example.jsonc`) for German labels, push texts and voice transcription. One language per deployment, no per-request negotiation. UI labels are quoted in English below; the German texts are in `src/i18n.ts`. Everything agents receive (MCP tool results, errors, instructions) is always English; the code and docs are English too.
 
 ## How it works
 
-```
-agent --ask--> /mcp (Worker) --> D1 --> Web Push --> your phone --> /inbox (behind Cloudflare Access)
-agent <--check_answers-- /mcp <-- D1 <-- your answer
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant W as Worker (/mcp, D1)
+    participant P as Your phone (/inbox)
+    A->>W: ask (question, context, options, recommendation)
+    W-->>P: Web Push "codex is asking you"
+    P->>W: answer: tap an option, type or speak (behind Cloudflare Access)
+    A->>W: check_answers
+    W-->>A: your answer
+    A->>W: mark_done
 ```
 
 Tools: `ask`, `check_answers`, `mark_done`, `withdraw`, `report_status`, `clear_status`.
