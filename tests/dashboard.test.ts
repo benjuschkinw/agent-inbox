@@ -159,18 +159,20 @@ describe("page scripts", () => {
     expect((await inboxPage(undefined, "verlauf")).html).not.toContain('class="kb-hint"');
   });
 
-  it("says why a started answer blocks the refresh and offers an explicit reload", async () => {
+  it("reloads over a started answer and puts it back; waits only for a recording", async () => {
     const push = await (await call("/inbox/push.js", { headers: await ownerHeaders() })).text();
-    // The recording lock always holds; a started answer blocks only until the person chooses to discard it.
-    expect(push).toContain("if (isBusy() || (!discard && hasInput()))");
-    expect(push).toContain("notice.hidden = !(pending && (hasInput() || isBusy()));"); // shown only while something blocks
-    expect(push).toContain("refresh(target.hash, target.gotoOffen, true)"); // keeps a notification's target
-    // The end of a recording re-checks the notice (voice.js signals lock changes).
-    expect(push).toContain('"pf-busy"]) document.addEventListener(type, () => setTimeout(syncNotice, 0))');
+    // No silent block and no manual reload: only a running recording holds the refresh, until it ends.
+    expect(push).toContain("if (isBusy()) {");
+    expect(push).not.toContain("hasInput");
+    expect(push).toContain('document.addEventListener("pf-busy", () => {\n    if (pending && !isBusy()) refresh(pending.hash, pending.gotoOffen);');
+    // Drafts are keyed by field name (which carries the question id) and restored on load.
+    expect(push).toContain("const DRAFT_FIELD = /^(choice|text|later|back)-[A-Za-z0-9-]{1,64}$/;");
+    expect(push).toContain("restoreDraft();");
+    expect(push).toContain('sessionStorage.setItem(DRAFT_KEY');
     const voice = await (await call("/inbox/voice.js", { headers: await ownerHeaders() })).text();
     expect(voice).toContain('document.dispatchEvent(new Event("pf-busy"))');
     const html = (await inboxPage()).html;
-    expect(html).toMatch(/<p class="warn" id="stale-notice" role="status" hidden>[^<]*<button type="button" id="stale-reload"/);
+    expect(html).not.toContain("stale-notice");
   });
 
   it("a notification click lands on the Offen tab; background refreshes keep the tab", async () => {
@@ -178,7 +180,7 @@ describe("page scripts", () => {
     expect(push).toContain('const tab = gotoOffen ? "offen" : params.get("tab")');
     expect(push).toMatch(/data\.hash\) \? data\.hash : "", true\)/); // pf-open only
     expect(push).toContain("refresh(location.hash);"); // visibility refresh: current tab
-    expect(push.indexOf("if (isBusy() || (!discard && hasInput()))")).toBeLessThan(push.indexOf("location.replace(")); // dirty guard first
+    expect(push.indexOf("if (!saveDraft()) {")).toBeLessThan(push.indexOf("location.replace(")); // draft stored first
     const sw = await (await call("/inbox/sw.js", { headers: await ownerHeaders() })).text();
     expect(sw).toContain('"?tab=offen" + (m ? "&focus=" + m[1] : "")');
     expect(push).toContain('(focus ? "&focus=" + focus : "")');
@@ -209,13 +211,13 @@ describe("page scripts", () => {
     expect(script).not.toMatch(/\.submit\(|requestSubmit/);
   });
 
-  it("voice.js writes into its own item's textarea; push.js keeps pf-open, dirty check and the tab", async () => {
+  it("voice.js writes into its own item's textarea; push.js keeps pf-open, the draft and the tab", async () => {
     const voice = await (await call("/inbox/voice.js", { headers: await ownerHeaders() })).text();
     expect(voice).toContain('block.closest("article")');
     expect(voice).not.toContain('closest("form")');
     const push = await (await call("/inbox/push.js", { headers: await ownerHeaders() })).text();
     expect(push).toContain('"pf-open"');
-    expect(push).toContain("input[type=radio]:checked");
+    expect(push).toContain("saveDraft()");
     expect(push).toContain('dataset.pfBusy === "1"');
     expect(push).toContain('get("tab")');
     // The service worker still hands the notification click to the open inbox.

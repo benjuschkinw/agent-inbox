@@ -371,17 +371,17 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
   const counts: Record<Tab, number> = { offen: inbox.activeTotal, spaeter: inbox.snoozedTotal, laeuft: jobs.length, verlauf: history.length };
   const nav = `<nav class="tabs" aria-label="${esc(m.tabsLabel)}">${TAB_KEYS.map(
     (key) => `<a href="/inbox?tab=${key}"${key === tab ? ' aria-current="page"' : ""}>${esc(tabLabel(m, key))} (${counts[key]})</a>`,
-  ).join("")}</nav>
-<p class="warn" id="stale-notice" role="status" hidden>${esc(m.staleNotice)} <button type="button" id="stale-reload" class="secondary">${esc(m.staleReload)}</button></p>`;
+  ).join("")}</nav>`;
 
   const vapid = parseVapid(env);
   const pushBox = vapid
     ? `<div id="push-controls" data-vapid="${esc(vapid.publicKey)}" data-csrf="${esc(csrf.token)}">
 <button type="button" id="push-toggle" class="secondary" hidden>${esc(m.pushEnable)}</button>
 <p class="meta" id="push-status" role="status"></p>
-</div>
-<script src="/inbox/push.js" defer></script>`
+</div>`
     : `<p class="meta">${esc(m.pushNotConfigured)}</p>`;
+  // push.js also refreshes the page (return to the app, tapped notification), so it loads without push too.
+  const pushScript = '<script src="/inbox/push.js" defer></script>';
 
   const voice = !!env.AI;
   let content: string;
@@ -426,6 +426,7 @@ ${renderFlash(m, url.searchParams)}
 ${content}
 <footer>
 ${pushBox}
+${pushScript}
 <p class="meta">${esc(m.signedInAs)} ${esc(email)} · <a href="/inbox?tab=${tab}">${esc(m.refresh)}</a> · <a href="/inbox/connections">${esc(m.connections)}</a></p>
 </footer>${scripts}`;
   return htmlResponse(lang, m.appName, body, { extraHeaders: csrfCookieHeaders(csrf.setCookie), pwa: true, head: pwaHead(m, lang) });

@@ -191,10 +191,9 @@ A new question (not an identical re-ask) sends a Web Push to every subscribed de
 at that item.
 
 The installed app reloads the list when you return to it (once the page is at least 30 s old) and when you tap a
-notification, but never
-over a started answer (a selected option, a ticked box, typed text or a running voice recording). Then it says
-"Not reloaded because an answer is in progress." and offers "Reload anyway", which discards the started answer; a
-running recording is never interrupted, and a tapped notification's question is kept for the next reload.
+notification. A started answer (a selected option, a ticked box, typed text) survives the reload: it is kept in the
+tab's `sessionStorage` and put back into its own question if that question is still there. A running voice recording
+is never interrupted; the reload waits until it ends. This works without push configured, too.
 
 1. `npm run setup` stores a key pair. By hand: `npm run vapid` prints the three values (nothing is stored); set them with
    `npx wrangler secret put VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Never commit real keys. Changing the

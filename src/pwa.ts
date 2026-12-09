@@ -98,8 +98,8 @@ self.addEventListener("notificationclick", (event) => {
         if (current.origin !== self.location.origin) continue;
         await client.focus();
         if (current.pathname === "/inbox") {
-          // The open inbox decides itself (push.js): it reloads for the new question, but never
-          // over a half-written answer. Navigating from here could not check that.
+          // The open inbox reloads itself (push.js): it keeps a started answer and waits for a
+          // running recording. Navigating from here could do neither.
           client.postMessage({ type: "pf-open", hash: target.hash });
         } else if ("navigate" in client) {
           await client.navigate(target.href);
@@ -116,41 +116,91 @@ self.addEventListener("notificationclick", (event) => {
 const pushScript = (js: ScriptMessages): string => `"use strict";
 (function () {
   // The home-screen app has no reload gesture and iOS keeps it in memory, so a reopened app or a
-  // tapped notification would show a stale list. Reload then, unless an answer is half-written.
+  // tapped notification would show a stale list. Reload then; a started answer survives it.
   // A fresh query makes it a real load: a URL that differs only in its #fragment would not fetch.
   const loadedAt = Date.now();
   // voice.js sets data-pf-busy on <html> while recording or transcribing: reloading then would lose the take.
-  // That lock holds always, even for an explicit reload.
   const isBusy = () => document.documentElement.dataset.pfBusy === "1";
-  const hasInput = () =>
-    Array.from(document.querySelectorAll("textarea, input[type=text]")).some((el) => el.value.trim() !== "")
-    || document.querySelector("input[type=radio]:checked, input[type=checkbox]:checked") !== null;
-  // A refresh blocked by a started answer: remembered so the explicit reload keeps its target
-  // (a tapped notification's question and tab), shown in #stale-notice so it never fails silently.
-  let pending = null;
-  const notice = document.getElementById("stale-notice");
-  // The notice shows only while something still blocks; the target itself is kept until a reload
-  // uses it, so a cleared selection or a finished recording still leads to the right question.
-  const syncNotice = () => {
-    if (notice) notice.hidden = !(pending && (hasInput() || isBusy()));
+  // A started answer (option, text, Später/Zurückholen) is kept in sessionStorage across the reload and
+  // put back into the questions that are still there. Every field name carries its question's id, so a
+  // draft can never land on another question; drafts of questions on another tab wait until it shows them.
+  const DRAFT_KEY = "pf-draft";
+  const DRAFT_FIELD = /^(choice|text|later|back)-[A-Za-z0-9-]{1,64}$/;
+  const answerForm = document.querySelector('form[action="/inbox/answers"]');
+  const draftFields = () => (answerForm ? Array.from(answerForm.elements).filter((el) => DRAFT_FIELD.test(el.name || "")) : []);
+  // A question on this page replaces ALL it had stored, also fields this tab does not show (back-<id>
+  // stored on Später must not return once the question sits on Offen and was handled there).
+  const questionOf = (name) => name.slice(name.indexOf("-") + 1);
+  const forgetShown = (fields, own) => {
+    const shown = new Set(own.map((el) => questionOf(el.name)));
+    for (const name of Object.keys(fields)) if (shown.has(questionOf(name))) delete fields[name];
   };
+  const readDraft = () => {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null");
+      return draft && draft.fields && typeof draft.fields === "object" ? draft.fields : {};
+    } catch (e) {
+      return {};
+    }
+  };
+  const writeDraft = (fields) => {
+    if (Object.keys(fields).length === 0) sessionStorage.removeItem(DRAFT_KEY);
+    else sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ fields }));
+  };
+  // false: the started answer could not be stored (storage blocked or full), so the page must not reload
+  // over it. The target is kept for the next try (return to the app, notification, end of a recording).
+  const saveDraft = () => {
+    const fields = readDraft();
+    const own = draftFields();
+    forgetShown(fields, own); // this page's state replaces what was stored for its questions
+    let started = false;
+    for (const el of own) {
+      const value = el.type === "radio" || el.type === "checkbox" ? (el.checked ? el.value : null) : el.value.trim() !== "" ? el.value : null;
+      if (value !== null) { fields[el.name] = value; started = true; }
+    }
+    try {
+      writeDraft(fields);
+      return true;
+    } catch (e) {
+      return !started;
+    }
+  };
+  const restoreDraft = () => {
+    const fields = readDraft();
+    const own = draftFields();
+    if (own.length === 0) return;
+    for (const el of own) {
+      if (!Object.prototype.hasOwnProperty.call(fields, el.name)) continue;
+      const value = String(fields[el.name]);
+      if (el.type === "radio") { if (el.value === value) el.checked = true; }
+      else if (el.type === "checkbox") el.checked = true;
+      else if (el.value === "") el.value = el.maxLength > 0 ? value.slice(0, el.maxLength) : value;
+    }
+    forgetShown(fields, own); // back on the page; the next reload stores it afresh
+    try { writeDraft(fields); } catch (e) { /* nothing to clean up then */ }
+  };
+  restoreDraft();
+  // A refresh during a recording waits for its end (pf-busy from voice.js); the latest notification
+  // wins over an earlier one and over a background refresh, which only fills an empty slot.
+  let pending = null;
   // gotoOffen: a tapped notification points at a NEW question, which only the Offen tab shows.
   // Background/visibility refreshes stay on the current tab (Offen, Später, ...).
-  // discard: the person asked to reload and drop a started answer (button in #stale-notice).
-  const refresh = (hash, gotoOffen, discard) => {
-    if (isBusy() || (!discard && hasInput())) {
+  const refresh = (hash, gotoOffen) => {
+    if (isBusy()) {
       if (hash) location.hash = hash;
-      // Remember the target even during a recording (which never reloads): the latest notification
-      // wins over an earlier one and over a background refresh, which only fills an empty slot.
       pending = gotoOffen ? { hash: hash || "", gotoOffen: true } : pending || { hash: hash || "", gotoOffen: false };
-      syncNotice();
       return;
     }
-    // A later unblocked refresh (e.g. returning to the app) still goes to a remembered notification.
     if (pending && pending.gotoOffen && !gotoOffen) {
       hash = pending.hash;
       gotoOffen = true;
     }
+    if (!saveDraft()) {
+      if (hash) location.hash = hash;
+      pending = { hash: hash || "", gotoOffen: !!gotoOffen };
+      return;
+    }
+    pending = null;
     const params = new URLSearchParams(location.search);
     const tab = gotoOffen ? "offen" : params.get("tab");
     // A notification sets the focus from its hash; a background refresh keeps the focus it already
@@ -160,6 +210,9 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
     const focus = fromHash ? fromHash[1] : kept && /^[A-Za-z0-9-]{1,64}$/.test(kept) ? kept : null;
     location.replace("/inbox?t=" + Date.now() + (tab && /^[a-z]{1,10}$/.test(tab) ? "&tab=" + tab : "") + (focus ? "&focus=" + focus : "") + (hash || ""));
   };
+  document.addEventListener("pf-busy", () => {
+    if (pending && !isBusy()) refresh(pending.hash, pending.gotoOffen);
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && Date.now() - loadedAt >= 30000) refresh(location.hash);
   });
@@ -171,16 +224,6 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
     });
     // addEventListener alone does not start the message queue in every browser.
     if (typeof navigator.serviceWorker.startMessages === "function") navigator.serviceWorker.startMessages();
-  }
-  // Typing, picking, "Auswahl aufheben" (a click that clears radios in code) and the end of a recording
-  // (pf-busy from voice.js) can lift the block.
-  for (const type of ["input", "change", "click", "pf-busy"]) document.addEventListener(type, () => setTimeout(syncNotice, 0));
-  const staleReload = document.getElementById("stale-reload");
-  if (staleReload) {
-    staleReload.addEventListener("click", () => {
-      const target = pending || { hash: "", gotoOffen: false };
-      refresh(target.hash, target.gotoOffen, true);
-    });
   }
 
   const box = document.getElementById("push-controls");
@@ -296,7 +339,7 @@ const voiceScript = (js: ScriptMessages): string => `"use strict";
   const MAX_MS = 90000;
   const root = document.documentElement;
   // Tells push.js not to reload the page under a running recording or upload.
-  // pf-busy tells push.js the lock changed (its stale notice may no longer apply).
+  // pf-busy tells push.js the lock changed (a refresh that waited for the recording can run now).
   const setBusy = (on) => {
     if (on) root.dataset.pfBusy = "1"; else delete root.dataset.pfBusy;
     document.dispatchEvent(new Event("pf-busy"));
