@@ -151,12 +151,34 @@ describe("bulk answers", () => {
 });
 
 describe("page scripts", () => {
+  it("shows the keyboard hint only with the question list, not on other tabs", async () => {
+    const a = await agent();
+    await ask(a, { options: ["A", "B"] });
+    expect((await inboxPage()).html).toContain('class="kb-hint"');
+    expect((await inboxPage(undefined, "laeuft")).html).not.toContain('class="kb-hint"');
+    expect((await inboxPage(undefined, "verlauf")).html).not.toContain('class="kb-hint"');
+  });
+
+  it("says why a started answer blocks the refresh and offers an explicit reload", async () => {
+    const push = await (await call("/inbox/push.js", { headers: await ownerHeaders() })).text();
+    // The recording lock always holds; a started answer blocks only until the person chooses to discard it.
+    expect(push).toContain("if (isBusy() || (!discard && hasInput()))");
+    expect(push).toContain("notice.hidden = !(pending && (hasInput() || isBusy()));"); // shown only while something blocks
+    expect(push).toContain("refresh(target.hash, target.gotoOffen, true)"); // keeps a notification's target
+    // The end of a recording re-checks the notice (voice.js signals lock changes).
+    expect(push).toContain('"pf-busy"]) document.addEventListener(type, () => setTimeout(syncNotice, 0))');
+    const voice = await (await call("/inbox/voice.js", { headers: await ownerHeaders() })).text();
+    expect(voice).toContain('document.dispatchEvent(new Event("pf-busy"))');
+    const html = (await inboxPage()).html;
+    expect(html).toMatch(/<p class="warn" id="stale-notice" role="status" hidden>[^<]*<button type="button" id="stale-reload"/);
+  });
+
   it("a notification click lands on the Offen tab; background refreshes keep the tab", async () => {
     const push = await (await call("/inbox/push.js", { headers: await ownerHeaders() })).text();
     expect(push).toContain('const tab = gotoOffen ? "offen" : params.get("tab")');
     expect(push).toMatch(/data\.hash\) \? data\.hash : "", true\)/); // pf-open only
     expect(push).toContain("refresh(location.hash);"); // visibility refresh: current tab
-    expect(push.indexOf("if (isDirty())")).toBeLessThan(push.indexOf("location.replace(")); // dirty guard first
+    expect(push.indexOf("if (isBusy() || (!discard && hasInput()))")).toBeLessThan(push.indexOf("location.replace(")); // dirty guard first
     const sw = await (await call("/inbox/sw.js", { headers: await ownerHeaders() })).text();
     expect(sw).toContain('"?tab=offen" + (m ? "&focus=" + m[1] : "")');
     expect(push).toContain('(focus ? "&focus=" + focus : "")');

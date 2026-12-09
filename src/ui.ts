@@ -372,7 +372,7 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
   const nav = `<nav class="tabs" aria-label="${esc(m.tabsLabel)}">${TAB_KEYS.map(
     (key) => `<a href="/inbox?tab=${key}"${key === tab ? ' aria-current="page"' : ""}>${esc(tabLabel(m, key))} (${counts[key]})</a>`,
   ).join("")}</nav>
-<p class="kb-hint" aria-hidden="true">${m.kbHintHtml}</p>`;
+<p class="warn" id="stale-notice" role="status" hidden>${esc(m.staleNotice)} <button type="button" id="stale-reload" class="secondary">${esc(m.staleReload)}</button></p>`;
 
   const vapid = parseVapid(env);
   const pushBox = vapid
@@ -399,7 +399,9 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
       content = `<p class="empty">${esc(tab === "offen" ? m.zeroOpen : m.emptyLater)}</p>`;
     } else {
       const hasSuggestion = items.some((item) => item.recommendation !== null && (item.options ?? []).includes(item.recommendation));
-      content = `<form method="post" action="/inbox/answers">
+      // The shortcut hint belongs to the question list only: other tabs have no questions to navigate.
+      content = `<p class="kb-hint" aria-hidden="true">${m.kbHintHtml}</p>
+<form method="post" action="/inbox/answers">
 <input type="hidden" name="csrf" value="${esc(csrf.token)}">
 <input type="hidden" name="tab" value="${tab}">
 ${items.map((item) => renderOpenItem(m, item, csrf.token, voice, now, tab === "spaeter")).join("\n")}

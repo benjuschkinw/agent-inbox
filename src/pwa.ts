@@ -120,16 +120,36 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
   // A fresh query makes it a real load: a URL that differs only in its #fragment would not fetch.
   const loadedAt = Date.now();
   // voice.js sets data-pf-busy on <html> while recording or transcribing: reloading then would lose the take.
-  const isDirty = () =>
-    document.documentElement.dataset.pfBusy === "1"
-    || Array.from(document.querySelectorAll("textarea, input[type=text]")).some((el) => el.value.trim() !== "")
+  // That lock holds always, even for an explicit reload.
+  const isBusy = () => document.documentElement.dataset.pfBusy === "1";
+  const hasInput = () =>
+    Array.from(document.querySelectorAll("textarea, input[type=text]")).some((el) => el.value.trim() !== "")
     || document.querySelector("input[type=radio]:checked, input[type=checkbox]:checked") !== null;
+  // A refresh blocked by a started answer: remembered so the explicit reload keeps its target
+  // (a tapped notification's question and tab), shown in #stale-notice so it never fails silently.
+  let pending = null;
+  const notice = document.getElementById("stale-notice");
+  // The notice shows only while something still blocks; the target itself is kept until a reload
+  // uses it, so a cleared selection or a finished recording still leads to the right question.
+  const syncNotice = () => {
+    if (notice) notice.hidden = !(pending && (hasInput() || isBusy()));
+  };
   // gotoOffen: a tapped notification points at a NEW question, which only the Offen tab shows.
   // Background/visibility refreshes stay on the current tab (Offen, Später, ...).
-  const refresh = (hash, gotoOffen) => {
-    if (isDirty()) {
+  // discard: the person asked to reload and drop a started answer (button in #stale-notice).
+  const refresh = (hash, gotoOffen, discard) => {
+    if (isBusy() || (!discard && hasInput())) {
       if (hash) location.hash = hash;
+      // Remember the target even during a recording (which never reloads): the latest notification
+      // wins over an earlier one and over a background refresh, which only fills an empty slot.
+      pending = gotoOffen ? { hash: hash || "", gotoOffen: true } : pending || { hash: hash || "", gotoOffen: false };
+      syncNotice();
       return;
+    }
+    // A later unblocked refresh (e.g. returning to the app) still goes to a remembered notification.
+    if (pending && pending.gotoOffen && !gotoOffen) {
+      hash = pending.hash;
+      gotoOffen = true;
     }
     const params = new URLSearchParams(location.search);
     const tab = gotoOffen ? "offen" : params.get("tab");
@@ -151,6 +171,16 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
     });
     // addEventListener alone does not start the message queue in every browser.
     if (typeof navigator.serviceWorker.startMessages === "function") navigator.serviceWorker.startMessages();
+  }
+  // Typing, picking, "Auswahl aufheben" (a click that clears radios in code) and the end of a recording
+  // (pf-busy from voice.js) can lift the block.
+  for (const type of ["input", "change", "click", "pf-busy"]) document.addEventListener(type, () => setTimeout(syncNotice, 0));
+  const staleReload = document.getElementById("stale-reload");
+  if (staleReload) {
+    staleReload.addEventListener("click", () => {
+      const target = pending || { hash: "", gotoOffen: false };
+      refresh(target.hash, target.gotoOffen, true);
+    });
   }
 
   const box = document.getElementById("push-controls");
@@ -266,7 +296,11 @@ const voiceScript = (js: ScriptMessages): string => `"use strict";
   const MAX_MS = 90000;
   const root = document.documentElement;
   // Tells push.js not to reload the page under a running recording or upload.
-  const setBusy = (on) => { if (on) root.dataset.pfBusy = "1"; else delete root.dataset.pfBusy; };
+  // pf-busy tells push.js the lock changed (its stale notice may no longer apply).
+  const setBusy = (on) => {
+    if (on) root.dataset.pfBusy = "1"; else delete root.dataset.pfBusy;
+    document.dispatchEvent(new Event("pf-busy"));
+  };
   const pickType = () => {
     if (typeof MediaRecorder.isTypeSupported !== "function") return "";
     return ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t)) || "";

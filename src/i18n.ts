@@ -118,6 +118,8 @@ export interface Messages {
   tabHistory: string;
   tabsLabel: string;
   kbHintHtml: string;
+  staleNotice: string;
+  staleReload: string;
   emptyLater: string;
   emptyHistory: string;
   moreAfterSend(n: number): string;
@@ -272,6 +274,8 @@ const de = {
   tabRunning: "Läuft",
   tabHistory: "Verlauf",
   tabsLabel: "Bereiche",
+  staleNotice: "Nicht neu geladen, weil eine Antwort angefangen ist.",
+  staleReload: "Trotzdem neu laden",
   kbHintHtml: "In einer Frage: <kbd>J</kbd> / <kbd>K</kbd> navigieren &middot; <kbd>1</kbd>&ndash;<kbd>9</kbd> wählen",
   emptyLater: "Nichts auf Später.",
   emptyHistory: "Noch nichts beantwortet.",
@@ -449,6 +453,8 @@ const en: Messages = {
   tabRunning: "Running",
   tabHistory: "History",
   tabsLabel: "Sections",
+  staleNotice: "Not reloaded because an answer is in progress.",
+  staleReload: "Reload anyway",
   kbHintHtml: "Within a question: <kbd>J</kbd> / <kbd>K</kbd> navigate &middot; <kbd>1</kbd>&ndash;<kbd>9</kbd> choose",
   emptyLater: "Nothing set aside for later.",
   emptyHistory: "Nothing answered yet.",

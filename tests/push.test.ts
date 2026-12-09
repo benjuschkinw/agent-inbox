@@ -348,7 +348,7 @@ describe("inbox page and PWA assets", () => {
       } else {
         expect(source).toContain('addEventListener("visibilitychange"');
         expect(source).toContain('location.replace("/inbox?t="'); // real load, not a fragment jump
-        expect(source).toContain("if (isDirty())");
+        expect(source).toContain("if (isBusy() || (!discard && hasInput()))");
       }
     }
     for (const size of [180, 192, 512]) {
