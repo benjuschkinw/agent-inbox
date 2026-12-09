@@ -165,6 +165,10 @@ describe("page scripts", () => {
     expect(push).toContain("if (isBusy() || (!discard && hasInput()))");
     expect(push).toContain("notice.hidden = !(pending && (hasInput() || isBusy()));"); // shown only while something blocks
     expect(push).toContain("refresh(target.hash, target.gotoOffen, true)"); // keeps a notification's target
+    // The end of a recording re-checks the notice (voice.js signals lock changes).
+    expect(push).toContain('"pf-busy"]) document.addEventListener(type, () => setTimeout(syncNotice, 0))');
+    const voice = await (await call("/inbox/voice.js", { headers: await ownerHeaders() })).text();
+    expect(voice).toContain('document.dispatchEvent(new Event("pf-busy"))');
     const html = (await inboxPage()).html;
     expect(html).toMatch(/<p class="warn" id="stale-notice" role="status" hidden>[^<]*<button type="button" id="stale-reload"/);
   });

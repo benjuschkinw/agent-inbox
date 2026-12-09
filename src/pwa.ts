@@ -172,8 +172,9 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
     // addEventListener alone does not start the message queue in every browser.
     if (typeof navigator.serviceWorker.startMessages === "function") navigator.serviceWorker.startMessages();
   }
-  // Typing, picking and "Auswahl aufheben" (a click that clears radios in code) can end the started answer.
-  for (const type of ["input", "change", "click"]) document.addEventListener(type, () => setTimeout(syncNotice, 0));
+  // Typing, picking, "Auswahl aufheben" (a click that clears radios in code) and the end of a recording
+  // (pf-busy from voice.js) can lift the block.
+  for (const type of ["input", "change", "click", "pf-busy"]) document.addEventListener(type, () => setTimeout(syncNotice, 0));
   const staleReload = document.getElementById("stale-reload");
   if (staleReload) {
     staleReload.addEventListener("click", () => {
@@ -295,7 +296,11 @@ const voiceScript = (js: ScriptMessages): string => `"use strict";
   const MAX_MS = 90000;
   const root = document.documentElement;
   // Tells push.js not to reload the page under a running recording or upload.
-  const setBusy = (on) => { if (on) root.dataset.pfBusy = "1"; else delete root.dataset.pfBusy; };
+  // pf-busy tells push.js the lock changed (its stale notice may no longer apply).
+  const setBusy = (on) => {
+    if (on) root.dataset.pfBusy = "1"; else delete root.dataset.pfBusy;
+    document.dispatchEvent(new Event("pf-busy"));
+  };
   const pickType = () => {
     if (typeof MediaRecorder.isTypeSupported !== "function") return "";
     return ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
