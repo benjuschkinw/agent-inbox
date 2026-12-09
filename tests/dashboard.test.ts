@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { fingerprint, PER_AGENT_LIMIT, weeklyQuestionCounts, type Inbox } from "../src/store";
 import { agentRows } from "../src/ui";
 import { LIMITS } from "../src/validate";
+import { dashboardVersion } from "../src/version";
 import { sha256Hex } from "../src/util";
 import {
   ORIGIN,
@@ -457,7 +458,12 @@ describe("dashboard header", () => {
     const quiet = await makeStaticToken();
     const response = await call("/inbox", { headers: await ownerHeaders() }, staticEnv(quiet));
     const head = headerOf(await response.text());
-    expect(head).toContain(`<li class="idle"><strong>0</strong> ${quiet.label}<span class="meta">noch nie abgeholt</span></li>`);
+    // A static status-only token that never picked up answers would only duplicate the real agent: no idle row.
+    expect(head).not.toContain(quiet.label);
+    // Once it has picked up answers (or asks), it is a real agent and shows up again.
+    await tool(quiet.token, "check_answers", {}, staticEnv(quiet));
+    const after = headerOf(await (await call("/inbox", { headers: await ownerHeaders() }, staticEnv(quiet))).text());
+    expect(after).toContain(`<li class="idle"><strong>0</strong> ${quiet.label}<span class="meta">zuletzt abgeholt`);
   });
 
   it("keeps one pickup row per connection however often it checks", async () => {
@@ -579,10 +585,117 @@ describe("agentRows", () => {
     ]);
     expect(rows.map((r) => `${r.label}:${r.count}`)).toEqual(["alpha:2", "beta:0", "zeta:0"]);
   });
+  it("omits idle static connections that never picked up, keeps OAuth and picked-up ones", () => {
+    const rows = agentRows(
+      inbox([{ connectionId: "a", label: "alpha", count: 1 }]),
+      [
+        { id: "a", label: "alpha" },
+        { id: "static-status", label: "status", static: true },
+        { id: "static-reader", label: "reader", static: true },
+        { id: "oauth-new", label: "newcomer" },
+      ],
+      new Map([["static-reader", 1]]),
+    );
+    expect(rows.map((r) => r.label)).toEqual(["alpha", "newcomer", "reader"]);
+    // A static connection with open questions is never hidden.
+    const asking = agentRows(inbox([{ connectionId: "static-q", label: "q", count: 2 }]), [{ id: "static-q", label: "q", static: true }], new Map());
+    expect(asking.map((r) => r.label)).toEqual(["q"]);
+  });
   it("adds no idle rows when the bounded breakdown is full", () => {
     const full = Array.from({ length: PER_AGENT_LIMIT }, (_, i) => ({ connectionId: `c${i}`, label: `l${i}`, count: 1 }));
     const rows = agentRows(inbox(full), [{ id: "beyond", label: "beyond" }]);
     expect(rows).toHaveLength(PER_AGENT_LIMIT);
     expect(rows.some((r) => r.connectionId === "beyond")).toBe(false);
+  });
+});
+
+describe("dashboard version (snappy refresh)", () => {
+  const versionOf = async (extra: Record<string, unknown> = {}) => {
+    const response = await call("/inbox/version", { headers: await ownerHeaders() }, extra);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { v: string }).v;
+  };
+  const embedded = (html: string) => /<meta name="pf-version" content="([0-9a-f]{16})">/.exec(html)?.[1];
+
+  it("is Access protected, GET only and never cached", async () => {
+    expect((await call("/inbox/version")).status).toBe(401);
+    const ok = await call("/inbox/version", { headers: await ownerHeaders() });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("Cache-Control")).toBe("no-store");
+    expect(ok.headers.get("Content-Type")).toContain("application/json");
+    expect(await ok.json()).toEqual({ v: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect((await call("/inbox/version", { method: "POST", headers: await ownerHeaders() })).status).toBe(405);
+  });
+
+  it("is embedded in the page and equals the endpoint value while nothing changed", async () => {
+    const page = embedded((await inboxPage()).html);
+    expect(page).toBeDefined();
+    expect(await versionOf()).toBe(page);
+    expect(await versionOf()).toBe(page);
+  });
+
+  it("changes when a question, a job, a pickup or an answer changes, and not otherwise", async () => {
+    const a = await agent();
+    const v0 = await versionOf(a.env);
+    expect(await versionOf(a.env)).toBe(v0);
+
+    const id = await ask(a);
+    const v1 = await versionOf(a.env);
+    expect(v1).not.toBe(v0);
+
+    await postBulk({ [`later-${id}`]: "1" });
+    const v2 = await versionOf(a.env);
+    expect(v2).not.toBe(v1);
+    await postBulk({ [`back-${id}`]: "1" });
+    const v2b = await versionOf(a.env);
+    expect(v2b).not.toBe(v2);
+
+    const report = await tool(a.token, "report_status", { job: "j1", title: "Job", state: "running" }, a.env);
+    expect(report.isError, report.text).toBe(false);
+    const v3 = await versionOf(a.env);
+    expect(v3).not.toBe(v2b);
+    await new Promise((r) => setTimeout(r, 5));
+    await tool(a.token, "report_status", { job: "j1", title: "Job", state: "failed", note: "kaputt" }, a.env);
+    const v4 = await versionOf(a.env);
+    expect(v4).not.toBe(v3);
+
+    // A first pickup flips "noch nie abgeholt"; a later pickup is only a relative time label.
+    await tool(a.token, "check_answers", {}, a.env);
+    const v5 = await versionOf(a.env);
+    expect(v5).not.toBe(v4);
+    await new Promise((r) => setTimeout(r, 5));
+    await tool(a.token, "check_answers", {}, a.env);
+    expect(await versionOf(a.env)).toBe(v5);
+
+    expect((await postAnswer(id, { text: "ok" })).status).toBe(303);
+    expect(await versionOf(a.env)).not.toBe(v5);
+  });
+
+  it("moves when a job crosses the overdue or stale threshold with no new report", async () => {
+    const a = await agent();
+    await tool(a.token, "report_status", { job: "quiet", title: "Quiet", state: "running" }, a.env);
+    const now = Date.now();
+    const at = (t: number) => dashboardVersion(env as never, t);
+    expect(await at(now + 60_000)).toBe(await at(now + 120_000)); // time alone changes nothing
+    expect(await at(now + 60_000)).not.toBe(await at(now + 3 * 24 * 3_600_000)); // stale flag appears
+    await tool(a.token, "report_status", { job: "due", title: "Due", state: "waiting", next_run_at: new Date(now + 1000).toISOString() }, a.env);
+    expect(await at(now + 60_000)).not.toBe(await at(now + 2 * 3_600_000)); // overdue flag appears
+  });
+
+  it("push.js checks the version and reloads only on a difference, keeping the draft and busy guards", async () => {
+    const push = await (await call("/inbox/push.js", { headers: await ownerHeaders() })).text();
+    expect(push).toContain('document.querySelector(\'meta[name="pf-version"]\')');
+    expect(push).toContain('fetch("/inbox/version"');
+    expect(push).toContain("data.v !== knownVersion");
+    expect(push).toContain("setInterval(checkVersion, 15000)");
+    expect(push).toContain('document.visibilityState !== "visible"'); // paused while hidden
+    expect(push).toContain("Date.now() - loadedAt >= 600000"); // old page: reload anyway
+    expect(push).not.toContain("loadedAt >= 30000");
+    expect(push).toMatch(/catch \(e\) \{\n\s+\/\* offline or signed out/); // network error: nothing
+    // The reload path is unchanged: busy guard first, draft stored before location.replace.
+    expect(push).toContain("if (!isBusy()) refresh(pending.hash, pending.gotoOffen);"); // a waiting refresh is retried
+    expect(push).toContain("if (isBusy()) {");
+    expect(push.indexOf("if (!saveDraft()) {")).toBeLessThan(push.indexOf("location.replace("));
+    expect(push).toContain('"pf-open"');
   });
 });
