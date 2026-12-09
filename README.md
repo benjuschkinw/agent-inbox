@@ -26,8 +26,8 @@ gives you one inbox, on your phone, to answer all of them.
 - **Built for the phone**: push notifications, context written to be read without the original chat, "Why I'm asking",
   a recommendation with its reason, and one-tap options. Voice input if you prefer talking.
 - **Answer many at once**, park questions for later, and see what each agent is running right now.
-- **Safe by design**: there is no answer tool, and every tool says an answer is information, never authorization to
-  send, delete, merge or deploy. The inbox sits behind Cloudflare Access *and* verifies the Access JWT itself.
+- **Safe by design**: there is no answer tool, and the server instructions, `ask` and `check_answers` all state that an
+  answer is information, never authorization to send, delete, merge or deploy. The inbox sits behind Cloudflare Access *and* verifies the Access JWT itself.
 - **Runs on your own Cloudflare account**, on the free tiers at personal volume: one Worker, D1, KV, optional Workers AI
   (speech-to-text). No third-party service sees your questions. (Cloudflare Zero Trust asks for a payment method even on
   its free plan.)
@@ -35,8 +35,8 @@ gives you one inbox, on your phone, to answer all of them.
 ### What makes it different
 
 It is not a chat bridge or a desktop notifier. Agents send structured decisions (context, options, a recommendation),
-you answer them in a real inbox with push notifications and bulk answers, and each answer goes back to exactly the
-agent that asked. It is built for people who run several agents at once.
+you answer them in a real inbox with push notifications and bulk answers, and each answer is available only to the
+connection that asked. It is built for people who run several agents at once.
 
 | Answering a question | Seeing what agents run |
 | --- | --- |
