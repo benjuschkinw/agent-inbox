@@ -12,6 +12,9 @@ web app (one tap on a suggested option, free text, or voice), and the agent pick
 - **Runs on your own Cloudflare account**, on the free tiers at personal volume: one Worker, D1, KV, optional Workers AI
   (speech-to-text). No third-party service sees your questions.
 
+<p align="center"><img src="docs/inbox.png" alt="The inbox with three open questions from claude-code, codex and chatgpt: a KPI strip, per-agent counts, and an urgent question with context, a recommendation and option cards" width="640"></p>
+<p align="center"><sub>Demo data. Light and dark mode follow the system setting.</sub></p>
+
 The web app is in English by default; set the Worker var `UI_LANG = "de"` (see `wrangler.example.jsonc`) for German labels, push texts and voice transcription. One language per deployment, no per-request negotiation. UI labels are quoted in English below; the German texts are in `src/i18n.ts`. Everything agents receive (MCP tool results, errors, instructions) is always English; the code and docs are English too.
 
 ## How it works
@@ -61,7 +64,7 @@ Then, by hand:
 2. **Check:** `https://<host>/inbox` asks for the Access login; `curl -i https://<host>/mcp` returns 401 with a
    `WWW-Authenticate` header.
 3. **Install the app on your phone:** open `/inbox`, add it to the home screen, tap "Turn on notifications"
-   ([details](#push-benachrichtigungen)).
+   ([details](#push-notifications)).
 4. **Connect your agents** ([below](#connecting-agents)).
 
 **Updating:** `git pull && npm ci && npx wrangler d1 migrations apply DB --remote && npx wrangler deploy`. Always apply
@@ -79,6 +82,14 @@ Any MCP client that supports remote (streamable HTTP) servers with OAuth works: 
 The consent screen opens in your browser behind Access; there you name the connection (e.g. "chatgpt", "laptop-claude").
 
 - **Claude Code:** `claude mcp add --transport http inbox https://<host>/mcp`, then authenticate via `/mcp`.
+- **Codex CLI:** `codex mcp add inbox --url https://<host>/mcp`, then `codex mcp login inbox`. If you also added the
+  inbox as a ChatGPT app, Codex can reach it through that app too, and its questions then show up under the ChatGPT
+  connection. To keep Codex on its own connection, disable that app for Codex in `~/.codex/config.toml`
+  (`[apps.<app id>]` with `enabled = false`).
+- **ChatGPT:** add `https://<host>/mcp` as a custom app/connector with OAuth (ChatGPT currently requires developer mode for custom MCP apps). Scheduled tasks and
+  Dots reach the inbox through that same app and therefore the same connection; give them the inbox rules in their
+  task text, because they do not read your other agents' instructions. A Dot may first ask you in its chat to confirm
+  a request that another agent sent it.
 - **Clients without OAuth** (scripts, some CLIs): use a static token (see `STATIC_TOKEN_HASHES` below) as
   `Authorization: Bearer <token>`.
 
@@ -138,7 +149,7 @@ If revoking fails partway the page says "Disconnect incomplete"; the connection 
 Operator fallback if the UI is unavailable: delete the `connections` row in D1 (this alone cuts all OAuth access for that
 connection) and optionally the `grant:<connectionId>:*` keys in the `OAUTH_KV` namespace.
 
-## Push-Benachrichtigungen
+## Push notifications
 
 A new question (not an identical re-ask) sends a Web Push to every subscribed device: title "<connection label> is asking you"
 ("Urgent: <label> is asking you" for `urgent` questions), body "Tap to answer." (German with `UI_LANG = "de"`: "<label> fragt dich", "Dringend: ", "Tippen zum Antworten."). The question text is deliberately not part of it (lock screen). Tapping opens `/inbox`
@@ -147,7 +158,7 @@ at that item.
 1. `npm run setup` stores a key pair. By hand: `npm run vapid` prints the three values (nothing is stored); set them with
    `npx wrangler secret put VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Never commit real keys. Changing the
    keys later disconnects every subscribed device.
-2. iPhone (iOS 16.4 or newer): open `/inbox` in Safari, Share, "Zum Home-Bildschirm", open the new app icon, tap
+2. iPhone (iOS 16.4 or newer): open `/inbox` in Safari, Share, "Add to Home Screen", open the new app icon, tap
    "Turn on notifications" and allow. Push only works in the installed home-screen app, not in a Safari tab.
    Desktop browsers work directly from the page.
 3. At most 10 devices; "Turn off notifications" removes the device. Subscriptions the push service reports as gone (404/410) are
@@ -205,7 +216,7 @@ Agents report long-running or recurring work themselves, so you see what runs in
 
 | Field | Meaning |
 | --- | --- |
-| `why` (max 1000) | "Warum ich frage" |
+| `why` (max 1000) | shown as "Why I'm asking" |
 | `recommendation_reason` (max 500) | reason for the recommendation; needs `recommendation`. Shown in the box "How I would answer" |
 | `tag` (max 60) | short label, e.g. "Acme · Intro call" |
 | `urgent` (boolean) | only for real time pressure: sorts first, labelled "Urgent", push title "Urgent: ..." (still no question text) |
@@ -213,9 +224,16 @@ Agents report long-running or recurring work themselves, so you see what runs in
 Identical re-asks stay idempotent. An `ask` without the new fields keeps the fingerprint it had before, so open items
 created earlier still deduplicate; any new field makes a different question.
 
-`/inbox` is one page with tabs (`?tab=offen|spaeter|laeuft|verlauf`, counts in each tab) and a dashboard header: number
-of open questions, per agent the open count and "zuletzt abgeholt vor X" (the last `check_answers` call of that connection,
-kept in `connection_pickups`; rows unused for 90 days are purged by the daily Cron Trigger).
+`/inbox` is one page with tabs (`?tab=offen|spaeter|laeuft|verlauf`; the URL keys are German in both languages, counts
+in each tab) and a dashboard header: a KPI strip (Open, Urgent, Later) and one row per connected agent with its open count
+and "last picked up X ago" (the last `check_answers` call of that connection, kept in `connection_pickups`; rows unused
+for 90 days are purged by the daily Cron Trigger). Agents with nothing open are listed too, greyed out with 0, so you can
+see at a glance which agents are connected at all. Each question card shows a status dot per agent, the "Urgent" pill,
+the context, the recommendation with its reason, and the recommended option marked "Recommended".
+`/inbox/connections` shows each connection with an 8-week sparkline of its questions.
+
+- **Keyboard:** while focus is inside a question, `J`/`K` move to the next/previous question and `1`–`9` pick an option.
+  The keys do nothing in text fields or outside a question, so they never fire while you type.
 
 - **Bulk answering:** all questions of a tab are one form posting to `POST /inbox/answers` ("Send answers", sticky at the
   bottom). Per question: option radios, free text, voice button. Untouched questions are skipped. "Accept all
