@@ -87,6 +87,15 @@ def project_name(cwd: str) -> str:
     return os.path.basename(path.rstrip("/")) or "~"
 
 
+# What the server rejects in text fields (C0/C1 controls except tab, newline, carriage return; bidi overrides; BOM).
+FORBIDDEN_CHARS = re.compile("[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069\uFEFF]")
+
+
+def clean(text: str) -> str:
+    """Drops characters the server would reject (one bad title must never block the queue) and folds whitespace."""
+    return " ".join(FORBIDDEN_CHARS.sub("", text or "").split())
+
+
 def safe(text: str) -> bool:
     return bool(text) and not SECRET_WORDS.search(text) and not SECRET_SHAPES.search(text)
 
@@ -119,10 +128,11 @@ def session_title(transcript: str) -> str:
 
 
 def make_title(cwd: str, prompt: str, project: str = "") -> str:
-    project = project or project_name(cwd)
+    project = clean(project or project_name(cwd)) or "~"
     # Prompts can start with injected blocks (<system-reminder>...</system-reminder>, command tags): skip them.
     text = re.sub(r"<([A-Za-z][\w-]*)[^>]*>.*?</\1>", " ", prompt or "", flags=re.DOTALL)
     line = next((l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith("<")), "")
+    line = clean(line)
     if not safe(line):
         return project
     title = f"{project}: {line}"
@@ -324,13 +334,6 @@ def sync_once(agent: str) -> bool:
         # A finished turn shows as "paused", not "waiting": there is nothing to answer in the inbox itself.
         args = {"job": key, "title": v["title"], "state": "running" if v["state"] == "running" else "paused",
                 "note": "working" if v["state"] == "running" else f"turn finished – continue in {APP_NAMES[agent]}, not here"}
-        # Before sending: count the attempt (a lost response still used server quota) and forget what the
-        # server had, because after a lost response nobody knows; the next pass then reports again.
-        def attempt(s: dict) -> None:
-            s["reports"].append(now)
-            if key in s["jobs"]:
-                s["jobs"][key]["synced"] = None
-        update_state(agent, attempt)
     url = endpoint()
     if not url:
         log_error(f"{agent}: AGENT_INBOX_URL missing or not a plain https URL")
@@ -343,6 +346,15 @@ def sync_once(agent: str) -> bool:
     if not re.fullmatch(r"[0-9a-f]{64}", tok):
         log_error(f"{agent}: no valid token (expected 64 lowercase hex characters)")
         return False
+    if name == "report_status":
+        # Right before sending: count the attempt (a lost response still used server quota) and forget what the
+        # server had, because after a lost response nobody knows; the next pass then reports again.
+        # Only after the configuration checked out, so a missing URL or token never burns the budget.
+        def attempt(s: dict) -> None:
+            s["reports"].append(now)
+            if key in s["jobs"]:
+                s["jobs"][key]["synced"] = None
+        update_state(agent, attempt)
     try:
         call(url, tok, name, args)
     except Exception as error:  # noqa: BLE001
@@ -372,8 +384,9 @@ def refresh_titles(agent: str) -> None:
             title = session_title(v.get("transcript", ""))
         except Exception:
             title = ""
+        title = clean(title)
         if safe(title):
-            full = f"{v.get('project') or v['title'].split(':')[0]}: {title}"
+            full = f"{clean(v.get('project') or v['title'].split(':')[0]) or '~'}: {title}"
             found[key] = full if len(full) <= TITLE_MAX else full[: TITLE_MAX - 1] + "…"
     if found:
         def apply(s: dict) -> None:

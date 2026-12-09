@@ -34,6 +34,10 @@ class Titles(unittest.TestCase):
     def test_only_tags_gives_project(self):
         self.assertEqual(m.make_title("", "<a>hello</a>", "app"), "app")
 
+    def test_forbidden_characters_removed(self):
+        self.assertEqual(m.make_title("", "fix \u202etxet\u0007 now", "ap\u0000p"), "app: fix txet now")
+        self.assertEqual(m.clean("a\ufeffb\x7fc \t d"), "abc d")
+
     def test_truncated(self):
         self.assertEqual(len(m.make_title("", "word " * 100, "app")), m.TITLE_MAX)
 
@@ -204,6 +208,17 @@ class Sync(unittest.TestCase):
                     log = fh.read()
                 self.assertIn("HTTP 500", log)
                 self.assertNotIn(TOKEN, log)
+
+    def test_config_failure_does_not_burn_budget(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "STATE_DIR", d):
+            with mock.patch.dict(os.environ, {"AGENT_INBOX_URL": ""}):
+                m.update_state("claude", lambda s: m.record(
+                    "claude", {"hook_event_name": "UserPromptSubmit", "session_id": "s", "_title": "p: t", "_project": "p"}, s, 1))
+                for _ in range(5):
+                    self.assertFalse(m.sync_once("claude"))
+                state = m.update_state("claude", lambda s: None)
+                self.assertEqual(state["reports"], [])
+                self.assertTrue(m.pending(state))
 
     def test_invalid_token_not_sent(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "STATE_DIR", d):
