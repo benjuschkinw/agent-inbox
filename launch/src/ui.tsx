@@ -279,12 +279,11 @@ export const Landing: React.FC<{ x: number; y: number; at: number; size: number 
   </div>
 );
 
-/** Expanding ring for a tap at (x, y). */
+/** A tap at (x, y): a press flash plus the shared amber landing ring. */
 export const Tap: React.FC<{ x: number; y: number; at: number; size?: number }> = ({ x, y, at, size = 70 }) => {
   const f = useCurrentFrame();
   if (f < at - 8 || f > at + 40) return null;
   const press = ease(f, at - 8, at, [0, 1]) * ease(f, at + 6, at + 24, [1, 0]);
-  const ring = ease(f, at, at + 36);
   return (
     <>
       <div
@@ -300,19 +299,8 @@ export const Tap: React.FC<{ x: number; y: number; at: number; size?: number }> 
           transform: `scale(${0.7 + press * 0.3})`,
         }}
       />
-      <div
-        style={{
-          position: "absolute",
-          left: x - size / 2,
-          top: y - size / 2,
-          width: size,
-          height: size,
-          borderRadius: "50%",
-          border: `3px solid ${C.accent}`,
-          opacity: 1 - ring,
-          transform: `scale(${1 + ring * 1.2})`,
-        }}
-      />
+      {/* the same amber ring as every other landing */}
+      <Landing x={x} y={y} at={at} size={size * 0.7} />
     </>
   );
 };
