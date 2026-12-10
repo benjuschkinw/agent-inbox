@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { layout } from "../src/html";
 import { messagesFor } from "../src/i18n";
+import { pushScript } from "../src/pwa";
 import { call, inboxPage, installFetchMock, makeStaticToken, ownerHeaders, staticEnv, tool } from "./helpers";
 
 /**
@@ -54,14 +55,41 @@ describe("the Worker never renders demo mode", () => {
   });
 
   it("serves the full push.js, never the demo's tabs-only build", async () => {
-    for (const overrides of [EN, DE]) {
+    for (const [language, overrides] of [["en", EN], ["de", DE]] as const) {
       const script = await (await call("/inbox/push.js", { headers: await ownerHeaders() }, overrides)).text();
       expect(script).toContain("fetch(");
       expect(script).toContain("/inbox/version");
       expect(script).toContain("serviceWorker");
       expect(script).toContain("sessionStorage");
-      // and still everything the demo shares with it
-      expect(script).toContain('[role="tabpanel"]');
+      // The demo's build is this very script minus its live part: its whole body must appear in the
+      // served one, verbatim. That is what keeps the demo's tabs from drifting away from the app's.
+      const demo = pushScript(messagesFor(language).js, { live: false });
+      const body = demo.replace(/^"use strict";\n\(function \(\) \{\n/, "").replace(/\}\)\(\);\n$/, "");
+      expect(body.length).toBeGreaterThan(500);
+      expect(script).toContain(body);
+      expect(demo).not.toContain("fetch(");
+      expect(demo).not.toContain("serviceWorker");
+      expect(demo).not.toContain("sessionStorage");
+    }
+  });
+
+  it("ignores a header or a stray environment variable that asks for demo mode", async () => {
+    const m = messagesFor("en");
+    const attempts: [string, Record<string, string>, Record<string, unknown>][] = [
+      ["header X-Demo", { "X-Demo": "1" }, EN],
+      ["header X-Pf-Demo", { "X-Pf-Demo": "1" }, EN],
+      ["header Sec-Fetch-Demo", { "Sec-Fetch-Demo": "1" }, EN],
+      ["env DEMO", {}, { ...EN, DEMO: "1" }],
+      ["env PF_DEMO", {}, { ...EN, PF_DEMO: "true" }],
+      ["env UI_LANG=demo", {}, { UI_LANG: "demo" }],
+    ];
+    for (const [what, headers, overrides] of attempts) {
+      const response = await call("/inbox", { headers: { ...(await ownerHeaders()), ...headers } }, overrides);
+      expect(response.status, what).toBe(200);
+      const html = await response.text();
+      expect(html, what).not.toContain("data-pf-demo");
+      expect(html, what).not.toContain(m.demoBannerHtml);
+      expect(html, what).toContain(m.signedInAs);
     }
   });
 

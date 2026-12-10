@@ -58,7 +58,13 @@ describe("the demo build", () => {
   });
 
   it("ships client scripts that cannot reach the network or keep state", () => {
-    const forbidden = ["fetch(", "XMLHttpRequest", "serviceWorker", "WebSocket", "EventSource", "sendBeacon", "sessionStorage", "localStorage", "indexedDB", "import(", "eval("];
+    // Substrings only, so this is a floor, not a proof; scripts/demo-dom.test.mjs runs the scripts
+    // with every network entry point replaced by a throw, which covers what a name check cannot.
+    const forbidden = [
+      "fetch(", "XMLHttpRequest", "serviceWorker", "WebSocket", "EventSource", "sendBeacon", "navigator.send",
+      "sessionStorage", "localStorage", "indexedDB", "import(", "eval(", "Function(", "createElement(\"img",
+      "createElement(\"script", "createElement(\"link", "new Image", "location.assign", "location.replace", "location.href =",
+    ];
     for (const script of ["push.js", "demo.js", "bulk.js", "de/push.js", "de/demo.js", "de/bulk.js"]) {
       const text = read(script);
       for (const needle of forbidden) assert.ok(!text.includes(needle), `${script} contains ${needle}`);
@@ -110,9 +116,11 @@ describe("the demo build", () => {
     const html = read("index.html");
     const open = [...html.matchAll(/<article class="item[^"]*" id="item-([0-9a-f-]{36})"/g)].map((hit) => hit[1]);
     assert.ok(open.length >= 3, `only ${open.length} question cards`);
-    for (const id of open) {
-      assert.ok(html.includes(`<template id="demo-answered-${id}">`), `no answered card for ${id}`);
-      assert.ok(html.includes(`<template id="demo-later-${id}">`) || html.includes(`<template id="demo-open-${id}">`), `no moved card for ${id}`);
+    // All three for every question, wherever it starts: it can be parked and brought back repeatedly.
+    for (const id of [...open, ...[...html.matchAll(/<article class="item[^"]*" id="item-([0-9a-f-]{36})"/g)].map((hit) => hit[1])]) {
+      for (const kind of ["answered", "later", "open"]) {
+        assert.ok(html.includes(`<template id="demo-${kind}-${id}">`), `no ${kind} card for ${id}`);
+      }
     }
     const answered = /<template id="demo-answered-[0-9a-f-]+">([\s\S]*?)<\/template>/.exec(html)[1];
     assert.ok(answered.includes("badge-answered"), "the answered card is not marked as answered");
@@ -145,7 +153,8 @@ describe("the Worker cannot reach the demo", () => {
     if (seen.has(file)) return seen;
     seen.add(file);
     const source = readFileSync(file, "utf8");
-    for (const [, specifier] of source.matchAll(/(?:from|import)\s*["'](\.[^"']+)["']/g)) {
+    // Static and dynamic imports alike: `import x from "./y"`, `import("./y")`, `export * from "./y"`.
+    for (const [, specifier] of source.matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']+)["']/g)) {
       imported(path.resolve(path.dirname(file), specifier), seen);
     }
     return seen;

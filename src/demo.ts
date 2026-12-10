@@ -1,6 +1,6 @@
 import { ICONS } from "./brand-icons";
 import { demoData, type DemoData } from "./demo-fixtures";
-import { layout } from "./html";
+import { esc, layout } from "./html";
 import { messagesFor, type Lang, type Messages } from "./i18n";
 import { BULK_SCRIPT, pushScript } from "./pwa";
 import type { Item } from "./store";
@@ -86,12 +86,11 @@ function demoTemplates(m: Messages, data: DemoData, now: number): string {
   const answered = (item: Item): Item => ({ ...item, status: "answered", answeredAt: now, snoozedAt: null, answer: "…" });
   const parts: string[] = [];
   const noPickups = new Map<string, number>(); // nothing has picked this answer up yet
-  for (const item of data.inbox.active) {
+  // All three cards for every question, wherever it starts: a question can be parked and brought
+  // back any number of times, so both directions must always have a card waiting.
+  for (const item of [...data.inbox.active, ...data.inbox.snoozed]) {
     parts.push(template(`demo-answered-${item.id}`, renderHistoryItem(m, answered(item), now, noPickups)));
     parts.push(template(`demo-later-${item.id}`, renderOpenItem(m, { ...item, snoozedAt: now }, DEMO_CSRF, false, now, true)));
-  }
-  for (const item of data.inbox.snoozed) {
-    parts.push(template(`demo-answered-${item.id}`, renderHistoryItem(m, answered(item), now, noPickups)));
     parts.push(template(`demo-open-${item.id}`, renderOpenItem(m, { ...item, snoozedAt: null }, DEMO_CSRF, false, now, false)));
   }
   return `<div hidden id="demo-templates">\n${parts.join("\n")}\n</div>`;
@@ -177,10 +176,25 @@ function demoScript(m: Messages, data: DemoData, counts: Record<string, number>)
     panel.insertBefore(node, panel.firstChild);
     setCount("verlauf", counts.verlauf + 1);
   };
-  const moveTo = (key, node) => {
+  // bulk.js reveals and binds "Clear selection" once, at load, so a card that arrives later needs
+  // that done again. Its keyboard shortcuts are delegated on document and keep working by themselves.
+  const prepare = (card) => {
+    for (const clear of card.querySelectorAll("button.clear-choice")) {
+      clear.hidden = false;
+      clear.addEventListener("click", () => {
+        for (const radio of card.querySelectorAll("input[type=radio]")) radio.checked = false;
+      });
+    }
+  };
+  // A card leaves its list only once its replacement is in place, so a missing template can never
+  // make a question disappear.
+  const moveTo = (key, card, node) => {
     const form = formOf(key);
-    if (!form || !node) return;
+    if (!form || !node) return false;
     form.insertBefore(node, form.querySelector(".sendbar"));
+    prepare(node);
+    card.remove();
+    return true;
   };
   // The dashboard counts what the panels hold, so the page stays coherent after a local change.
   // Numbers only: the server would also re-sort the agent rows, which here would just be churn.
@@ -229,21 +243,16 @@ function demoScript(m: Messages, data: DemoData, counts: Record<string, number>)
       if (parts.length > 0) {
         // Same order as the server: an answer wins over "later" on the same question.
         const node = fromTemplate("demo-answered-" + id);
-        if (node) {
-          const pre = node.querySelector("pre");
-          if (pre) pre.textContent = parts.join("\\n\\n");
-          addHistory(node);
-        }
+        if (!node) continue; // no card to show it as: leave the question where it is
+        const pre = node.querySelector("pre");
+        if (pre) pre.textContent = parts.join("\\n\\n");
+        addHistory(node);
         card.remove();
         answered++;
       } else if (laterBox && laterBox.checked) {
-        card.remove();
-        moveTo("spaeter", fromTemplate("demo-later-" + id));
-        later++;
+        if (moveTo("spaeter", card, fromTemplate("demo-later-" + id))) later++;
       } else if (backBox && backBox.checked) {
-        card.remove();
-        moveTo("offen", fromTemplate("demo-open-" + id));
-        back++;
+        if (moveTo("offen", card, fromTemplate("demo-open-" + id))) back++;
       }
     }
     if (answered + later + back === 0) return;
@@ -325,10 +334,14 @@ export function buildDemoFiles(now: number = Date.now()): DemoFile[] {
       laeuft: groups.needsYou.length + groups.quiet.length,
       verlauf: inbox.history.length,
     };
+    // Without JavaScript the tabs and the send button do nothing here (there is no server behind
+    // them), so the page says so rather than looking broken. The real app degrades to plain
+    // navigation and form posts; only the demo cannot.
+    const noscript = `<noscript><p class="meta">${esc(m.demoNeedsScript)}</p></noscript>`;
     const page = layout(
       lang,
       m.appName,
-      `${body}\n<script src="demo.js" defer></script>\n${demoTemplates(m, data, now)}`,
+      `${body}\n<script src="demo.js" defer></script>\n${noscript}\n${demoTemplates(m, data, now)}`,
       DEMO_NONCE,
       head,
       ' data-pf-demo="1"',
