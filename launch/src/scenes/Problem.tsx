@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, useCurrentFrame } from "remotion";
 import { C, mono } from "../theme";
-import { Backdrop, GradientText, Headline, ease, setupColor, useLayout } from "../ui";
+import { Backdrop, GradientText, Headline, Pulse, ease, setupColor, useLayout } from "../ui";
 
 const PANES: { agent: string; task: string; log: string[]; ask: string }[] = [
   { agent: "claude-code", task: "api-refactor", log: ["✓ 38 files changed", "✓ typecheck passed"], ask: "Delete the old /v1 routes?" },
@@ -74,7 +74,12 @@ export const Problem: React.FC = () => {
                 <div key={j} style={{ color: l.startsWith("✗") ? C.orange : C.dim }}>{l}</div>
               ))}
               <div style={{ color: C.fg, opacity: ease(f, wait - 10, wait) }}>? {p.ask}</div>
-              <div style={{ color: C.orange, opacity: f >= wait ? pulse : 0 }}>… waiting for input</div>
+              <div style={{ color: C.orange, opacity: f >= wait ? 1 : 0, display: "flex", alignItems: "center", gap: font * 0.55 }}>
+                <span style={{ position: "relative", width: font * 0.6, height: font * 0.6, borderRadius: "50%", background: C.accent, opacity: pulse, flex: "none" }}>
+                  <Pulse at={wait} size={font * 0.6} every={72} />
+                </span>
+                waiting for input
+              </div>
             </div>
           );
         })}

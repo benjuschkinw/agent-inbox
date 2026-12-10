@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { MARKS } from "./logo";
 import { B, C, EASE, GRAD, MARGIN, mono, sans } from "./theme";
 
@@ -80,7 +80,7 @@ export const GradientText: React.FC<{ children: React.ReactNode; style?: React.C
 export const setupColor = B.emphasis === "bright" ? C.muted : C.fg;
 
 /** The brand's mark, optionally drawn on (progress 0..1); the accent element fades in last. */
-export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; variant?: "brand" | "mono"; small?: boolean; color?: string; accent?: string }> = ({
+export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; variant?: "brand" | "mono"; small?: boolean; color?: string; accent?: string; land?: number }> = ({
   size,
   draw = 1,
   blinkFrame,
@@ -88,6 +88,7 @@ export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; 
   small = false,
   color,
   accent,
+  land,
 }) => {
   const id = React.useId().replace(/:/g, "");
   const m = MARKS[B.mark];
@@ -102,7 +103,10 @@ export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; 
     return { strokeDasharray: 1, strokeDashoffset: 1 - p };
   };
   const a = cut.accent;
-  const accentOpacity = Math.max(0, Math.min(1, draw * 3 - 2)) * (B.id === "classic" ? 1 : blink);
+  // `land` = frames since the card lands: it drops into the tray and opens the amber ring (the film's signature).
+  const drop = land === undefined ? 1 : interpolate(land, [-14, 0], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.in(Easing.quad) });
+  const accentOpacity = land === undefined ? Math.max(0, Math.min(1, draw * 3 - 2)) * (B.id === "classic" ? 1 : blink) : ease(land, -14, -8);
+  const ring = land === undefined || land < 0 || land > 40 ? null : ease(land, 0, 40);
   return (
     <svg width={size} height={size} viewBox={`0 0 ${m.grid} ${m.grid}`} style={{ overflow: "visible", display: "block" }}>
       {B.gradient ? (
@@ -118,7 +122,8 @@ export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; 
           <path key={i} d={d} pathLength={1} style={{ ...dash(i), opacity: B.id === "classic" && i === 2 ? blink : 1 }} />
         ))}
       </g>
-      {a?.kind === "path" ? <path d={a.d} fill={acc} opacity={accentOpacity} /> : null}
+      {a?.kind === "path" ? <path d={a.d} fill={acc} opacity={accentOpacity} transform={`translate(0 ${(1 - drop) * -7})`} /> : null}
+      {ring !== null ? <circle cx={12} cy={10} r={4 + ring * 9} fill="none" stroke={acc} strokeWidth={1.1 * (1 - ring) + 0.2} opacity={1 - ring} /> : null}
       {a?.kind === "circle" ? <circle cx={a.cx} cy={a.cy} r={a.r} fill={acc} opacity={accentOpacity} /> : null}
       {a?.kind === "rect" ? <rect x={a.x} y={a.y} width={a.w} height={a.h} rx={a.rx} fill={acc} opacity={accentOpacity} transform={a.rotate ? `rotate(${a.rotate} ${a.x! + a.w! / 2} ${a.y! + a.h! / 2})` : undefined} /> : null}
     </svg>
@@ -126,9 +131,9 @@ export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; 
 };
 
 /** Mark + wordmark, the lockup used on the end card and the stills. */
-export const Lockup: React.FC<{ size: number; color?: string; accent?: string; variant?: "brand" | "mono" }> = ({ size, color, accent, variant }) => (
+export const Lockup: React.FC<{ size: number; color?: string; accent?: string; variant?: "brand" | "mono"; land?: number }> = ({ size, color, accent, variant, land }) => (
   <div style={{ display: "flex", alignItems: "center", gap: size * 0.22 }}>
-    <Logo size={size} color={color} accent={accent} variant={variant} />
+    <Logo size={size} color={color} accent={accent} variant={variant} land={land} />
     <span
       style={{
         fontFamily: sans,
@@ -226,22 +231,53 @@ export const Terminal: React.FC<{
   );
 };
 
-export const Caret: React.FC<{ size: number }> = ({ size }) => {
+/** The amber signal: a dot that waits (blinks while typing, then pulses rings once `waitFrom` is reached). */
+export const Caret: React.FC<{ size: number; waitFrom?: number }> = ({ size, waitFrom = Infinity }) => {
   const f = useCurrentFrame();
+  const d = size * 0.42;
+  const waiting = f >= waitFrom;
+  return (
+    <span style={{ position: "relative", display: "inline-block", width: d, height: d, marginLeft: size * 0.2, verticalAlign: "0.05em" }}>
+      <span style={{ position: "absolute", inset: 0, borderRadius: "50%", background: C.accent, opacity: waiting || Math.floor(f / 32) % 2 === 0 ? 1 : 0.15 }} />
+      {waiting ? <Pulse at={waitFrom} size={d} /> : null}
+    </span>
+  );
+};
+
+/** The signature: an amber ring that opens where a question or answer lands. Repeats every `every` frames if given. */
+export const Pulse: React.FC<{ at: number; size: number; every?: number }> = ({ at, size, every }) => {
+  const f = useCurrentFrame();
+  if (f < at) return null;
+  const t = every ? (f - at) % every : f - at;
+  if (t > 40) return null;
+  const ring = ease(t, 0, 40);
   return (
     <span
       style={{
-        display: "inline-block",
-        width: size * 0.55,
-        height: size * 1.05,
-        marginLeft: size * 0.15,
-        verticalAlign: "-0.18em",
-        background: C.fg,
-        opacity: Math.floor(f / 32) % 2 === 0 ? 0.9 : 0,
+        position: "absolute",
+        left: "50%",
+        top: "50%",
+        width: size,
+        height: size,
+        marginLeft: -size / 2,
+        marginTop: -size / 2,
+        borderRadius: "50%",
+        border: `${Math.max(2, size * 0.08)}px solid ${C.accent}`,
+        boxSizing: "border-box",
+        opacity: 1 - ring,
+        transform: `scale(${1 + ring * 2.2})`,
+        pointerEvents: "none",
       }}
     />
   );
 };
+
+/** A Pulse placed at (x, y) in its parent. */
+export const Landing: React.FC<{ x: number; y: number; at: number; size: number }> = ({ x, y, at, size }) => (
+  <div style={{ position: "absolute", left: x, top: y, width: 0, height: 0 }}>
+    <Pulse at={at} size={size} />
+  </div>
+);
 
 /** Expanding ring for a tap at (x, y). */
 export const Tap: React.FC<{ x: number; y: number; at: number; size?: number }> = ({ x, y, at, size = 70 }) => {
@@ -272,7 +308,7 @@ export const Tap: React.FC<{ x: number; y: number; at: number; size?: number }> 
           width: size,
           height: size,
           borderRadius: "50%",
-          border: "3px solid rgba(255,255,255,.7)",
+          border: `3px solid ${C.accent}`,
           opacity: 1 - ring,
           transform: `scale(${1 + ring * 1.2})`,
         }}

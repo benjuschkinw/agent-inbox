@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { B, C, mono, sans } from "../theme";
-import { Backdrop, Glow, Line, Logo, Phone, Tap, Terminal, ease, rise, useLayout } from "../ui";
+import { Backdrop, Glow, Landing, Line, Logo, Phone, Tap, Terminal, ease, rise, useLayout } from "../ui";
 
 // Real inbox UI, rendered at 2x from the Worker (see launch/README.md). Image px are 780 wide.
 const IMG_W = 780;
@@ -115,6 +115,7 @@ const LockScreen: React.FC<{ w: number }> = ({ w }) => {
           <div style={{ fontSize: 15 * u, lineHeight: 1.3, opacity: 0.9 }}>Merge PR #214 although one flaky test is red?</div>
         </div>
       </div>
+      <Landing x={45 * u} y={283 * u} at={T.push + 20} size={44 * u} />
     </AbsoluteFill>
   );
 };
@@ -164,6 +165,7 @@ const Screen: React.FC<{ w: number }> = ({ w }) => {
       <Tap x={w * 0.5} y={w * 0.78} at={T.tapPush} size={w * 0.18} />
       <Tap x={TAP_OPTION.x * k} y={ty(TAP_OPTION.y)} at={T.tapOption} size={w * 0.18} />
       <Tap x={TAP_SEND.x * k} y={ty(TAP_SEND.y)} at={T.tapSend} size={w * 0.18} />
+      <Landing x={390 * k} y={802 * k} at={T.received} size={w * 0.16} />
     </AbsoluteFill>
   );
 };

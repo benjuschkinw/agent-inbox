@@ -17,7 +17,7 @@ export const ColdOpen: React.FC = () => {
       <div style={{ fontFamily: mono, fontSize: size, color: C.fg, whiteSpace: "pre" }}>
         <span style={{ color: C.muted }}>{PROMPT}</span>
         {TEXT.slice(0, typed)}
-        <Caret size={size} />
+        <Caret size={size} waitFrom={40 + TEXT.length * 4 + 8} />
       </div>
     </AbsoluteFill>
   );

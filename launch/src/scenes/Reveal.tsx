@@ -17,7 +17,7 @@ export const Reveal: React.FC = () => {
       <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: mark * 0.34 }}>
           <div style={{ display: "flex", alignItems: "center", gap: mark * 0.3 }}>
-            <Logo size={mark} draw={ease(f, 0, 40)} />
+            <Logo size={mark} draw={ease(f, 0, 30)} land={f - 44} />
             <div style={{ overflow: "hidden" }}>
               <div style={{ fontFamily: sans, fontWeight: B.wordmarkWeight, fontSize: mark * 0.56, letterSpacing: B.wordmarkTracking, color: C.fg, lineHeight: 1.1, opacity: word, transform: `translateX(${(1 - word) * -40}px)` }}>
                 {B.wordmark}

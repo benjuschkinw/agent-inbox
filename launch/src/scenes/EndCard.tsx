@@ -22,7 +22,7 @@ export const EndCard: React.FC<{ animate?: boolean; compact?: boolean }> = ({ an
       <Glow size={compact ? 800 : 1100} y="40%" opacity={0.7} />
       <AbsoluteFill style={{ justifyContent: "center", padding: `0 ${pad}px`, gap: compact ? 34 : 52 }}>
         <div style={{ opacity: a }}>
-          <Lockup size={compact ? 64 : vertical ? 84 : 88} />
+          <Lockup size={compact ? 64 : vertical ? 84 : 88} land={animate ? frame - 30 : undefined} />
         </div>
         <div>
           <Headline size={size} style={{ color: setupColor, opacity: a, transform: `translateY(${(1 - a) * 20}px)` }}>Your agents ask.</Headline>
