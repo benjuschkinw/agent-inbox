@@ -51,22 +51,28 @@ export const MARKS: Record<MarkId, MarkDef> = {
     },
     small: { stroke: 6, paths: ["M8 31 H21 L24.5 37 H39.5 L43 31 H56 V45 A8 8 0 0 1 48 53 H16 A8 8 0 0 1 8 45 Z", "M21.5 11 L30.5 18 L21.5 25"] },
   },
-  // Signal: one closed tray whose rim dips around the open question (accent dot) it holds.
-  // Counter between dot and cradle ≈ the stroke; the dot's centre sits on the rim line; the whole
-  // figure (dot top to tray bottom) is centred on the grid.
+  // Signal: the inbox tray (front with its notch, back edge in perspective) holding one amber card:
+  // the question waiting for you. Chosen by blind reading tests ("envelope in an inbox tray").
+  // The card rests on the front edge; the figure is optically centred on the grid.
   signal: {
     grid: 24,
     caps: "round",
     joins: "round",
     display: {
       stroke: 2,
-      paths: ["M6.8 7.8 A5.2 5.2 0 0 0 17.2 7.8 H22 V14.8 A3 3 0 0 1 19 17.8 H5 A3 3 0 0 1 2 14.8 V7.8 Z"],
-      accent: { kind: "circle", cx: 12, cy: 7.8, r: 2.6 },
+      paths: [
+        "M3 12.25 H8 L9.5 14.75 H14.5 L16 12.25 H21 V16.75 A2.5 2.5 0 0 1 18.5 19.25 H5.5 A2.5 2.5 0 0 1 3 16.75 Z",
+        "M3 12.25 L5.5 4.75 H18.5 L21 12.25",
+      ],
+      accent: { kind: "rect", x: 8, y: 8.25, w: 8, h: 3, rx: 0.75 },
     },
     small: {
       stroke: 2.6,
-      paths: ["M6.35 7.35 A5.65 5.65 0 0 0 17.65 7.35 H22.25 V15.35 A3 3 0 0 1 19.25 18.35 H4.75 A3 3 0 0 1 1.75 15.35 V7.35 Z"],
-      accent: { kind: "circle", cx: 12, cy: 7.35, r: 3 },
+      paths: [
+        "M2.75 12.5 H7.75 L9.25 15 H14.75 L16.25 12.5 H21.25 V17 A2.75 2.75 0 0 1 18.5 19.75 H5.5 A2.75 2.75 0 0 1 2.75 17 Z",
+        "M2.75 12.5 L5.25 4.5 H18.75 L21.25 12.5",
+      ],
+      accent: { kind: "rect", x: 7.5, y: 7.6, w: 9, h: 3.6, rx: 0.75 },
     },
   },
   // Post: an open tray holding the prompt: `›` and the cursor (accent) sit inside it, one picture.

@@ -9,7 +9,7 @@ import { BRANDS } from "./src/brands.ts";
 const ex = path.resolve(process.argv[2]);
 const NOTES = {
   classic: "Today (PR #8), for reference: indigo→violet gradient with glow, tray plus a floating ›_.",
-  signal: "Near-black and paper white; one closed tray whose rim cradles one amber dot, the open question. Inter Tight.",
+  signal: "Near-black and paper white; an inbox tray holding one amber card, the question waiting for you. Inter Tight.",
   post: "Paper, ink and postal yellow; an open tray holding the prompt: › and a yellow cursor inside it. Geist.",
   mono: "Pure black and white, strict geometry: [•], a question held in brackets; colour only on the dot. Geist Mono.",
 };

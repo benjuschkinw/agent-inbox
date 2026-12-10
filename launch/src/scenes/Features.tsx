@@ -3,15 +3,15 @@ import { AbsoluteFill, Img, Sequence, staticFile, useCurrentFrame } from "remoti
 import { B, C, mono, sans } from "../theme";
 import { Backdrop, Glow, Headline, ease, useLayout } from "../ui";
 
-export const CUT = 96; // 1.6 s per feature
+export const CUT = 120; // 2 s per feature
 
 /** Running tab, cropped from the real UI screenshot (jobs only). */
 const Running: React.FC<{ scale: number }> = ({ scale }) => {
   const f = useCurrentFrame();
   const w = 780 * scale;
   return (
-    <div style={{ width: w, height: 1100 * scale, overflow: "hidden", borderRadius: 28 * scale, boxShadow: "0 0 0 1.5px rgba(255,255,255,.07)", background: "#000" }}>
-      <Img src={staticFile("ui/running.png")} style={{ width: w, marginTop: -(690 + ease(f, 0, CUT, [0, 60])) * scale }} />
+    <div style={{ width: w, height: 1090 * scale, overflow: "hidden", borderRadius: 28 * scale, boxShadow: `0 0 0 1.5px ${C.line}`, background: C.bg }}>
+      <Img src={staticFile("ui/running.png")} style={{ width: w, marginTop: -(744 + ease(f, 0, CUT, [0, 20])) * scale }} />
     </div>
   );
 };
@@ -127,12 +127,12 @@ const Cut: React.FC<{ line: string; children: React.ReactNode }> = ({ line, chil
   );
 };
 
-/** 22–30 s: one line per feature. */
+/** 20–30 s: one line per feature. */
 export const Features: React.FC = () => {
   const { vertical } = useLayout();
   const s = vertical ? 1.15 : 1;
   const cuts: [string, React.ReactNode][] = [
-    ["Running jobs\nat a glance.", <Running scale={vertical ? 0.62 : 0.5} />],
+    ["Running jobs\nat a glance.", <Running scale={vertical ? 1.08 : 0.86} />],
     ["Answer by voice.", <Voice s={s} />],
     ["J / K to move.\n1–9 to pick.", <Keys s={vertical ? 1.05 : 1} />],
     ["Self-hosted on your\nCloudflare Worker.", <Deploy s={vertical ? 0.82 : 0.9} />],

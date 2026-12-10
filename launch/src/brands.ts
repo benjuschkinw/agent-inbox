@@ -71,8 +71,8 @@ export const BRANDS: Record<BrandId, Brand> = {
     panel: "#161614",
     fg: "#f2efe8",
     muted: "#9d988e", // 6.8:1 on bg
-    dim: "#57544e",
-    line: "rgba(242,239,232,.09)",
+    dim: "#6e6a62",
+    line: "rgba(242,239,232,.14)",
     grid: "rgba(242,239,232,.05)",
     accent: "#ff9f0a", // signal amber: a notification that needs you
     glow: false,

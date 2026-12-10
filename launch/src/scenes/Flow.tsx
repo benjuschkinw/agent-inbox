@@ -7,16 +7,20 @@ import { Backdrop, Glow, Line, Logo, Phone, Tap, Terminal, ease, rise, useLayout
 const IMG_W = 780;
 const SCROLL_TO = 1110;
 const TAP_OPTION = { x: 390, y: 1747 };
-const TAP_SEND = { x: 211, y: 2729 };
+const TAP_SEND = { x: 390, y: 2634 };
+/** Where the camera pushes in: the recommendation and the options (image px). */
+const FOCUS_Y = 1690;
 
 export const T = {
   phoneIn: 110,
   push: 180,
   tapPush: 260,
   scroll: [320, 400] as const,
+  zoom: [330, 390] as const, // push in on the card while it scrolls
   tapOption: 420,
-  tapSend: 474,
-  received: 496,
+  unzoom: [446, 476] as const,
+  tapSend: 488,
+  received: 508,
 };
 
 const K: React.FC<{ k: string }> = ({ k }) => <span style={{ color: B.glow ? "#9fb0ff" : C.muted }}>"{k}"</span>;
@@ -28,7 +32,6 @@ const lines = (): Line[] => {
     [<><span style={{ color: C.muted }}>codex ›</span> tools/call <span style={{ color: C.to }}>ask</span></>],
     [<P>{"{"}</P>],
     [<>  <K k="question" /><P>: </P><S s="Merge PR #214 although one flaky test is red?" /><P>,</P></>],
-    [<>  <K k="context" /><P>: </P><S s="The test fails about once in twenty runs, on main too." /><P>,</P></>],
     [<>  <K k="options" /><P>: [</P></>],
     [<>    <S s="Merge and mark the test flaky" /><P>,</P></>],
     [<>    <S s="Fix the test first" /><P>,</P></>],
@@ -39,8 +42,8 @@ const lines = (): Line[] => {
     [<P>{"}"}</P>],
   ];
   return [
-    ...l.map(([text], i) => ({ text, at: 14 + i * 7 })),
-    { text: "… waiting for an answer", color: C.orange, at: 100, until: T.received },
+    ...l.map(([text], i) => ({ text, at: 4 + i * 6 })),
+    { text: "… waiting for an answer", color: C.orange, at: 80, until: T.received },
     { text: "✓ answer received", color: C.green, at: T.received },
     { text: '  "Merge and mark the test flaky"', at: T.received + 14 },
     { text: <><span style={{ color: C.muted }}>codex ›</span> marking the test flaky, merging #214</>, at: T.received + 34 },
@@ -132,18 +135,20 @@ const Screen: React.FC<{ w: number }> = ({ w }) => {
   );
 };
 
-/** 11–22 s: the MCP `ask` call, the push, the real question card, a tap, and the agent carries on. */
+/** 9–20 s: the MCP `ask` call, the push, the real question card, a tap, and the agent carries on. */
 export const Flow: React.FC = () => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
   const { vertical, margin } = useLayout();
+  // Camera push-in on the phone: 0 → 1 while zooming in, back to 0 before "Send".
+  const push = Math.min(ease(f, T.zoom[0], T.zoom[1]), ease(f, T.unzoom[0], T.unzoom[1], [1, 0]));
   const active = f < T.push - 10 ? 0 : f < T.scroll[0] ? 1 : f < T.received ? 2 : 3;
   const phoneIn = rise(f, fps, T.phoneIn, 50);
   const w = vertical ? 540 : 400;
   const frameW = w + Math.round(w * 0.035) * 2;
   const term = vertical
-    ? { left: margin, top: 150, width: 1080 - 2 * margin, font: 19 }
-    : { left: margin, top: 200, width: 1040, font: 22 };
+    ? { left: margin, top: 150, width: 1080 - 2 * margin, font: 23 }
+    : { left: margin, top: 200, width: 1040, font: 26 };
   const phone = vertical ? { left: (1080 - frameW) / 2, top: 690 } : { left: 1320, top: 125 };
   return (
     <AbsoluteFill>
@@ -157,11 +162,29 @@ export const Flow: React.FC = () => {
         lines={lines()}
         width={term.width}
         font={term.font}
-        style={{ left: term.left, top: term.top, opacity: ease(f, 0, 24), transform: `translateY(${ease(f, 0, 40, [20, 0])}px)` }}
+        style={{ left: term.left, top: term.top, opacity: ease(f, 0, 16) * (1 - 0.75 * push), transform: `translateY(${ease(f, 0, 30, [16, 0])}px)` }}
       />
-      <Phone w={w} style={{ ...phone, opacity: phoneIn, transform: `translateY(${(1 - phoneIn) * 80}px)` }}>
-        <Screen w={w} />
-      </Phone>
+      {(() => {
+        // The push-in keeps the card's focus point F on screen and carries it to the target point.
+        const bezel = Math.round(w * 0.035);
+        const k = w / IMG_W;
+        const F = { x: phone.left + bezel + w / 2, y: phone.top + bezel + (FOCUS_Y - SCROLL_TO) * k };
+        const target = vertical ? { x: 540, y: 1060 } : { x: 1340, y: 560 };
+        const z = 1 + ((vertical ? 1.75 : 2.2) - 1) * push;
+        return (
+          <Phone
+            w={w}
+            style={{
+              ...phone,
+              opacity: phoneIn,
+              transformOrigin: `${F.x - phone.left}px ${F.y - phone.top}px`,
+              transform: `translate(${(target.x - F.x) * push}px, ${(target.y - F.y) * push + (1 - phoneIn) * 80}px) scale(${z})`,
+            }}
+          >
+            <Screen w={w} />
+          </Phone>
+        );
+      })()}
     </AbsoluteFill>
   );
 };
