@@ -68,7 +68,7 @@ Tools: `ask`, `check_answers`, `mark_done`, `withdraw`, `report_status`, `clear_
 | Path | Who | Auth |
 | --- | --- | --- |
 | `/mcp` | agents | OAuth 2.1 (DCR/CIMD, PKCE) or optional static bearer token |
-| `/.well-known/*`, `/oauth/token`, `/oauth/register` | agent connectors | public (OAuth protocol) |
+| `/.well-known/*`, `/oauth/token` (tokens + RFC 7009 revocation), `/oauth/register` | agent connectors | public (OAuth protocol) |
 | `/inbox`, `/inbox/answers`, `/authorize` | you | Cloudflare Access, **verified again in the Worker** |
 
 Every item belongs to a *connection*. A connection has an internal id (stored in the OAuth grant, used for all data
@@ -180,6 +180,57 @@ A static token must carry at least 32 random bytes, e.g. `openssl rand -base64 3
 
 Example: [`examples/session-status`](examples/session-status/README.md) is a Claude Code / Codex hook that shows your
 interactive sessions on the Running tab using such a static token.
+
+## Token lifetimes and revocation
+
+| | Value | Who ends it |
+| --- | --- | --- |
+| Access token (`Bearer` on `/mcp`) | 1 hour | expires on its own; `revoke` cuts it earlier |
+| Refresh token / grant, idle | 90 days without use | expires on its own |
+| Grant, absolute | **180 days after the consent**, whatever happens in between | the agent must authorize again through Access |
+| Static token (`STATIC_TOKEN_HASHES`) | no expiry | you, by removing the entry and setting the secret again |
+
+The library slides a grant's expiry forward on every refresh, so the idle limit alone would let anyone holding a
+refresh token keep it alive forever (one refresh every 90 days). The Worker therefore caps every refresh at an
+absolute horizon (`LIFETIMES.maxGrant` in `src/grant-lifetime.ts`), counted from the `createdAt` of the grant record
+the library itself wrote. A refresh past the horizon is answered with `invalid_grant` and **revokes** the grant and its
+tokens; the connection, its history and its label stay, so the agent can authorize again and take the connection over
+("take over an existing connection" on the consent screen). Because the library also caps an access token at the
+grant's remaining lifetime, no token issued from a grant outlives its horizon. The ceiling cannot be slid: the creation
+time is read from KV on every refresh, never from the client, and a KV read failure refuses the refresh
+(`temporarily_unavailable`, retryable) instead of falling back to the unbounded lifetime.
+
+**Refresh token rotation** is always on: every refresh returns a new refresh token, and the one used for it stays valid
+until its replacement is itself used for a refresh. A client whose token response was lost can therefore retry with the
+token it already has; that retry issues yet another token and invalidates the replacement it never saw. Older
+generations are gone, and the library answers a replay of one with `invalid_grant` without treating it as a breach
+signal.
+
+**Revocation (RFC 7009)** is served by the token endpoint, which the authorization-server metadata advertises as
+`revocation_endpoint` (`https://<host>/oauth/token`). `POST` it `token=<access or refresh token>` (optionally
+`token_type_hint`) plus the client's own credentials:
+
+```sh
+curl -s -X POST https://<host>/oauth/token \
+  -d token=<refresh token> -d token_type_hint=refresh_token -d client_id=<client id>
+```
+
+Revoking an **access token** invalidates only that token; revoking a **refresh token** revokes the whole grant
+(all access tokens included). A client may only revoke its own tokens; a token that belongs to another client, is
+unknown or malformed is answered with `200` and nothing happens (RFC 7009 §2.2). Public clients identify themselves
+with `client_id`, confidential clients must authenticate with the method they registered — an unknown client or a wrong
+secret gets `401 invalid_client`. The endpoint shares the body cap (16 KiB) and the per-IP rate limit of the token
+endpoint.
+
+### Cutting an agent off
+
+1. **Normal way:** "Disconnect" in `/inbox/connections` (next section) — revokes every grant and token of that
+   connection, withdraws its open questions and deletes the connection.
+2. **From the agent's side:** the client revokes its refresh token as shown above.
+3. **Static token:** remove its entry from `STATIC_TOKEN_HASHES` and set the secret again (`wrangler secret put`).
+4. **Operator fallback** (UI unavailable): delete the `connections` row in D1 — that alone cuts all OAuth access for
+   that connection, because `/mcp` requires the row to exist — and optionally the `grant:<connectionId>:*` and
+   `token:<connectionId>:*` keys in `OAUTH_KV`.
 
 ## Disconnecting an agent
 

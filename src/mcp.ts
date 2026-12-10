@@ -466,6 +466,7 @@ async function callTool(
       return toolOk({ job: input.value.job, removed });
     }
     default:
-      return toolError(`Unknown tool: ${name}`);
+      // Unreachable (handleMcp checks the name against TOOLS), but never echo an unbounded name.
+      return toolError(`Unknown tool: ${name.slice(0, 64)}`);
   }
 }

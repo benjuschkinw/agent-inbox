@@ -90,6 +90,8 @@ describe("disconnect an OAuth connection", () => {
     expect(response.status).toBe(303);
 
     expect((await env.OAUTH_KV.list({ prefix: `grant:${id}:` })).keys.length).toBe(0);
+    // Not only the grants: the access tokens issued from them are gone from KV as well.
+    expect((await env.OAUTH_KV.list({ prefix: `token:${id}:` })).keys.length).toBe(0);
     expect(await env.DB.prepare("SELECT 1 FROM connections WHERE id = ?1").bind(id).first()).toBeNull();
     expect(await env.DB.prepare("SELECT 1 FROM jobs WHERE connection_id = ?1").bind(id).first()).toBeNull();
     const item = await env.DB.prepare("SELECT status, withdrawn_at FROM items WHERE id = ?1").bind(created.data.id).first<{ status: string; withdrawn_at: number | null }>();

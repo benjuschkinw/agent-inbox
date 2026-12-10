@@ -1,6 +1,7 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { publicOrigin } from "./config";
 import type { Env } from "./env";
+import { LIFETIMES, capGrantLifetime } from "./grant-lifetime";
 import { handleMcp } from "./mcp";
 import { sendDailyReminder } from "./push";
 import { resolveStaticToken } from "./static-tokens";
@@ -8,8 +9,6 @@ import { purgeOldItems, purgeStaleJobs, purgeStalePickups } from "./store";
 import { berlinHour } from "./time";
 import { readBoundedBytes, staticConnectionId } from "./util";
 import { handleHuman } from "./ui";
-
-const DAY = 86400;
 
 /** The two crons that may carry the daily reminder (UTC); they must match wrangler.jsonc exactly. */
 export const REMINDER_CRONS = new Set(["0 6 * * *", "0 7 * * *"]);
@@ -141,9 +140,13 @@ function buildProvider(origin: string, registrationDb: D1Database | null): OAuth
       authorization_servers: [origin],
       resource_name: "agent-inbox",
     },
-    accessTokenTTL: 3600,
-    refreshTokenTTL: 90 * DAY,
-    refreshTokenIdleTTL: 90 * DAY,
+    accessTokenTTL: LIFETIMES.accessToken,
+    refreshTokenTTL: LIFETIMES.refreshToken,
+    // Slides the grant expiry on every refresh; capGrantLifetime clamps it to the absolute
+    // horizon (LIFETIMES.maxGrant after the consent), so a leaked refresh token cannot be kept
+    // alive forever. The token endpoint also serves RFC 7009 revocation (see README).
+    refreshTokenIdleTTL: LIFETIMES.refreshIdle,
+    tokenExchangeCallback: capGrantLifetime,
     // Static bearer tokens for CLI agents. The library calls this only after its own token lookup failed.
     resolveExternalToken: async ({ token, env }) => {
       const label = await resolveStaticToken(env, token);
