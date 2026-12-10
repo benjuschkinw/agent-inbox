@@ -7,9 +7,9 @@ const PANES: { agent: string; task: string; log: string[]; ask: string }[] = [
   { agent: "claude-code", task: "api-refactor", log: ["✓ 38 files changed", "✓ typecheck passed"], ask: "Delete the old /v1 routes?" },
   { agent: "codex", task: "flaky-tests", log: ["✓ 680 tests, 1 flaky", "✓ PR #214 is green"], ask: "Merge PR #214?" },
   { agent: "chatgpt", task: "research", log: ["✓ 12 sources read", "✓ summary drafted"], ask: "Include last year's data?" },
-  { agent: "chatgpt", task: "dots", log: ["✓ 9 threads triaged", "✓ reply drafted"], ask: "Send the reply to the team?" },
-  { agent: "chatgpt", task: "scheduled · Mon 07:00", log: ["✓ sales data pulled", "✓ digest drafted"], ask: "Which region to compare?" },
-  { agent: "any MCP client", task: "deploy-script", log: ["✓ build 1.4.2", "✓ canary healthy"], ask: "Roll out to all regions?" },
+  { agent: "chatgpt", task: "Dot · triage", log: ["✓ 9 threads triaged", "✓ reply drafted"], ask: "Send the reply to the team?" },
+  { agent: "chatgpt", task: "scheduled 07:00", log: ["✓ sales data pulled", "✓ digest drafted"], ask: "Which region to compare?" },
+  { agent: "any MCP client", task: "deploy", log: ["✓ build 1.4.2", "✓ canary healthy"], ask: "Roll out to all regions?" },
 ];
 
 const grid = (vertical: boolean) => ({ cols: vertical ? 2 : 3, paneW: vertical ? 454 : 520, paneH: vertical ? 300 : 250, gap: 28, font: 21, top: vertical ? 230 : 150 });
