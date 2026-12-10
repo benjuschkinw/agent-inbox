@@ -1,18 +1,20 @@
 import React from "react";
-import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { B, C, mono, sans } from "../theme";
 import { Backdrop, Glow, Landing, Line, Logo, Phone, Tap, Terminal, ease, rise, useLayout } from "../ui";
 
 // Real inbox UI, rendered at 2x from the Worker (see launch/README.md). Image px are 780 wide.
 const IMG_W = 780;
-const SCROLL_TO = 1201;
-const TAP_OPTION = { x: 390, y: 1838 };
+// The page opens at the top (agent rows, the claude-code card) and moves to the codex card, as the notification tap does.
+const SCROLL = { chatgpt: 1212, codex: 2498, options: 3420 } as const;
+const SCROLL_TO = SCROLL.options;
+const TAP_OPTION = { x: 390, y: 4290 };
 const SENDBAR_H = 130; // the real sticky send bar (ui/sendbar.png), pinned to the bottom of the screen
 const SCREEN_H = 1688; // 844 css px at 2x
 /** Camera focus, in image px from the top of the visible screen: notification → question → options → "sent". */
 const focusY = (f: number) =>
   f < T.unzoom[1]
-    ? interpolate(f, [T.tapPush, T.tapPush + 40, T.list, T.scroll[0], T.scroll[1]], [560, 482, 482, 822, 1781 - SCROLL_TO], CLAMP)
+    ? interpolate(f, [T.tapPush, T.tapPush + 40, T.list, T.list + 20, T.codex, T.scroll[1]], [560, 482, 482, 800, 800, 813], CLAMP)
     : 921;
 const CLAMP = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
@@ -20,8 +22,9 @@ export const T = {
   phoneIn: 110,
   push: 180,
   tapPush: 260,
-  list: 330, // hold on the agent rows: every agent's questions in one list
-  scroll: [350, 420] as const,
+  list: 326, // hold on the agent rows and the first card, then on to the chatgpt and the codex card
+  codex: 386,
+  scroll: [326, 420] as const,
   zoom: [196, 236] as const, // push in on the notification, then ride along to the question and its options
   tapOption: 440,
   unzoom: [466, 496] as const,
@@ -44,8 +47,7 @@ const lines = (): Line[] => {
     [<>    <S s="Fix the test first" /><P>,</P></>],
     [<>    <S s="Close the PR" /></>],
     [<>  <P>],</P></>],
-    [<>  <K k="recommendation" /><P>: </P><S s="Merge and mark the test flaky" /><P>,</P></>],
-    [<>  <K k="urgent" /><P>: </P><span style={{ color: C.orange }}>true</span></>],
+    [<>  <K k="recommendation" /><P>: </P><S s="Merge and mark the test flaky" /></>],
     [<P>{"}"}</P>],
   ];
   return [
@@ -76,6 +78,13 @@ const Stepper: React.FC<{ active: number; size: number; compact?: boolean }> = (
     </div>
   );
 
+/** Real push text (src/push.ts, i18n pushAsks/pushBody): who is asking, never the question itself. Newest on top. */
+const NOTES = [
+  { label: "codex", time: "now" },
+  { label: "chatgpt", time: "6m ago" },
+  { label: "claude-code", time: "9m ago" },
+];
+
 const LockScreen: React.FC<{ w: number }> = ({ w }) => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -87,49 +96,83 @@ const LockScreen: React.FC<{ w: number }> = ({ w }) => {
         <div style={{ fontSize: 17 * u, fontWeight: 500, opacity: 0.8 }}>Thursday</div>
         <div style={{ fontSize: 84 * u, fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.05 }}>4:12</div>
       </div>
-      <div
-        style={{
-          position: "absolute",
-          left: 12 * u,
-          right: 12 * u,
-          top: 250 * u,
-          padding: 14 * u,
-          borderRadius: 22 * u,
-          background: B.glow ? "rgba(48,50,60,.72)" : "#2a2926",
-          fontFamily: sans,
-          color: "#fff",
-          display: "flex",
-          gap: 11 * u,
-          opacity: drop,
-          transform: `translateY(${(1 - drop) * -40 * u}px) scale(${0.96 + 0.04 * drop})`,
-        }}
-      >
-        <div style={{ width: 38 * u, height: 38 * u, borderRadius: 9 * u, background: B.icon.bg, boxShadow: `0 0 0 1px ${C.line}`, display: "grid", placeItems: "center", flex: "none" }}>
-          <Logo size={30 * u} small />
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 15 * u, fontWeight: 600 }}>
-            <span>codex is asking you</span>
-            <span style={{ fontWeight: 400, opacity: 0.6, fontSize: 13 * u }}>now</span>
+      {NOTES.map((n, i) => {
+        const y = 250 + (n.label === "codex" ? (1 - drop) * -40 : (i - 1 + drop) * 78);
+        return (
+          <div
+            key={n.label}
+            style={{
+              position: "absolute",
+              left: 12 * u,
+              right: 12 * u,
+              top: y * u,
+              padding: 14 * u,
+              borderRadius: 22 * u,
+              background: B.glow ? "rgba(48,50,60,.72)" : "#2a2926",
+              fontFamily: sans,
+              color: "#fff",
+              display: "flex",
+              gap: 11 * u,
+              opacity: n.label === "codex" ? drop : 1,
+              transform: n.label === "codex" ? `scale(${0.96 + 0.04 * drop})` : undefined,
+            }}
+          >
+            <div style={{ width: 38 * u, height: 38 * u, borderRadius: 9 * u, background: B.icon.bg, boxShadow: `0 0 0 1px ${C.line}`, display: "grid", placeItems: "center", flex: "none" }}>
+              <Logo size={30 * u} small />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 15 * u, fontWeight: 600 }}>
+                <span>{n.label} is asking you</span>
+                <span style={{ fontWeight: 400, opacity: 0.6, fontSize: 13 * u }}>{n.time}</span>
+              </div>
+              <div style={{ fontSize: 15 * u, lineHeight: 1.3, opacity: 0.9 }}>Tap to answer.</div>
+            </div>
           </div>
-          <div style={{ fontSize: 15 * u, lineHeight: 1.3, opacity: 0.9 }}>Merge PR #214 although one flaky test is red?</div>
-        </div>
-      </div>
+        );
+      })}
       <Landing x={45 * u} y={283 * u} at={T.push + 20} size={44 * u} />
     </AbsoluteFill>
   );
 };
 
 /** The one sentence that matters in each beat, large enough to read on a phone. */
-const BEATS = [
+/** The open questions on the phone, in its order; the one on screen is marked. */
+const QUEUE = [
+  { agent: "claude-code", q: "Apply the migration to production now?", until: T.list + 14 },
+  { agent: "chatgpt", q: "Which region should the weekly report compare?", until: T.codex - 6 },
+  { agent: "codex", q: "Merge PR #214 although one flaky test is red?", until: Infinity },
+];
+
+const Queue: React.FC<{ size: number; inline?: boolean }> = ({ size, inline }) => {
+  const f = useCurrentFrame();
+  const on = QUEUE.findIndex((r) => f < r.until);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: size * (inline ? 0.3 : 0.55) }}>
+      {QUEUE.map((r, i) => {
+        const o = ease(f, T.tapPush + 16 + i * 6, T.tapPush + 30 + i * 6);
+        const lit = i === on && f >= T.list;
+        return (
+          <div key={r.agent} style={{ opacity: o * (lit || f < T.list ? 1 : 0.45), transform: `translateY(${(1 - o) * 10}px)`, ...(inline ? { display: "flex", alignItems: "baseline", gap: size * 0.5 } : {}) }}>
+            <div style={{ fontFamily: mono, fontSize: size * 0.62, color: lit ? C.orange : C.muted, display: "flex", alignItems: "center", gap: size * 0.3, ...(inline ? { width: size * 5.4, flex: "none", whiteSpace: "nowrap" } : {}) }}>
+              <span style={{ width: size * 0.32, height: size * 0.32, borderRadius: "50%", background: C.accent, opacity: lit ? 1 : 0.6 }} />
+              {r.agent}
+            </div>
+            <div style={{ fontFamily: sans, fontWeight: 600, fontSize: size, lineHeight: 1.15, letterSpacing: B.headlineTracking, color: C.fg }}>{r.q}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+const BEATS: { from: number; label: string; text?: string; queue?: true }[] = [
   { from: 0, label: "codex asks", text: "Merge PR #214 although one flaky test is red?" },
-  { from: T.tapPush + 10, label: "your inbox", text: "Claude Code, Codex, ChatGPT: one list." },
-  { from: T.list + 6, label: "codex asks", text: "Merge PR #214 although one flaky test is red?" },
+  { from: T.tapPush + 10, label: "3 open · one inbox", queue: true },
   { from: T.tapOption + 4, label: "you answer", text: "Merge and mark the test flaky" },
   { from: T.received, label: "codex continues", text: "Marking the test flaky, merging #214." },
 ];
 
-const Caption: React.FC<{ size: number; width: number; style: React.CSSProperties }> = ({ size, width, style }) => {
+const Caption: React.FC<{ size: number; width: number; inline?: boolean; style: React.CSSProperties }> = ({ size, width, inline, style }) => {
   const f = useCurrentFrame();
   return (
     <div style={{ position: "absolute", width, ...style }}>
@@ -138,9 +181,13 @@ const Caption: React.FC<{ size: number; width: number; style: React.CSSPropertie
         const o = Math.min(ease(f, b.from + (i ? 0 : 6), b.from + 16), next === undefined ? 1 : ease(f, next - 8, next, [1, 0]));
         if (o <= 0) return null;
         return (
-          <div key={i} style={{ position: "absolute", top: 0, opacity: o, transform: `translateY(${(1 - o) * 12}px)` }}>
+          <div key={i} style={{ position: "absolute", top: 0, width, opacity: o, transform: `translateY(${(1 - o) * 12}px)` }}>
             <div style={{ fontFamily: mono, fontSize: size * 0.5, color: b.label === "you answer" ? C.orange : C.muted, marginBottom: size * 0.25 }}>{b.label}</div>
-            <div style={{ fontFamily: sans, fontWeight: 600, fontSize: size, lineHeight: 1.12, letterSpacing: B.headlineTracking, color: C.fg, textWrap: "balance" } as React.CSSProperties}>{b.text}</div>
+            {b.queue ? (
+              <Queue size={size * (inline ? 0.6 : 0.46)} inline={inline} />
+            ) : (
+              <div style={{ fontFamily: sans, fontWeight: 600, fontSize: size, lineHeight: 1.12, letterSpacing: B.headlineTracking, color: C.fg, textWrap: "balance" } as React.CSSProperties}>{b.text}</div>
+            )}
           </div>
         );
       })}
@@ -153,7 +200,7 @@ const Screen: React.FC<{ w: number }> = ({ w }) => {
   const f = useCurrentFrame();
   const k = w / IMG_W;
   const open = ease(f, T.tapPush + 6, T.tapPush + 36);
-  const scroll = ease(f, T.scroll[0], T.scroll[1], [0, SCROLL_TO]);
+  const scroll = interpolate(f, [T.list, T.list + 20, T.list + 30, T.codex - 10, T.codex, T.scroll[1]], [0, SCROLL.chatgpt, SCROLL.chatgpt, SCROLL.codex, SCROLL.codex, SCROLL.options], { ...CLAMP, easing: Easing.inOut(Easing.cubic) });
   const tapped = f >= T.tapOption + 4;
   const sent = ease(f, T.tapSend + 8, T.tapSend + 22);
   const ty = (yImg: number) => (yImg - SCROLL_TO) * k;
@@ -165,7 +212,7 @@ const Screen: React.FC<{ w: number }> = ({ w }) => {
         <Img src={staticFile("ui/sent.png")} style={{ position: "absolute", width: w, top: 0, opacity: sent }} />
         <Img src={staticFile("ui/sendbar.png")} style={{ position: "absolute", width: w, top: (SCREEN_H - SENDBAR_H) * k }} />
       </AbsoluteFill>
-      <Tap x={w * 0.5} y={w * 0.78} at={T.tapPush} size={w * 0.18} />
+      <Tap x={w * 0.5} y={(284 / 390) * w} at={T.tapPush} size={w * 0.18} />
       <Tap x={TAP_OPTION.x * k} y={ty(TAP_OPTION.y)} at={T.tapOption} size={w * 0.18} />
       <Tap x={390 * k} y={(SCREEN_H - SENDBAR_H / 2) * k} at={T.tapSend} size={w * 0.18} />
       <Landing x={390 * k} y={823 * k} at={T.received} size={w * 0.16} />
@@ -202,7 +249,7 @@ export const Flow: React.FC = () => {
         font={term.font}
         style={{ left: term.left, top: term.top, opacity: ease(f, 0, 16) * (1 - 0.75 * push), transform: `translateY(${ease(f, 0, 30, [16, 0])}px)` }}
       />
-      <Caption size={vertical ? 50 : 84} width={vertical ? 1080 - 2 * margin : 860} style={{ left: margin, top: vertical ? 150 : 170 }} />
+      <Caption size={vertical ? 50 : 84} inline={vertical} width={vertical ? 1080 - 2 * margin : 860} style={{ left: margin, top: vertical ? 150 : 170 }} />
       {(() => {
         // The push-in keeps the card's focus point F on screen and carries it to the target point.
         const bezel = Math.round(w * 0.035);
