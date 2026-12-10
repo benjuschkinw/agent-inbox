@@ -80,6 +80,7 @@ describe("the demo in a DOM", () => {
     const { document } = page;
     assert.equal(shown(document), "offen");
     assert.equal(cards(document, "offen").length, 3);
+    for (const button of document.querySelectorAll("button[type=submit]")) assert.equal(button.disabled, false, "the demo left a send button switched off");
     assert.equal(cards(document, "spaeter").length, 1);
     document.getElementById("tab-laeuft").click();
     assert.equal(shown(document), "laeuft");
@@ -233,6 +234,8 @@ describe("the demo in a DOM", () => {
     assert.equal(form.getAttribute("method"), "dialog");
     assert.equal(form.getAttribute("action"), null);
     assert.deepEqual(calls, []);
+    // And there is nothing to press in the first place: the markup ships its buttons switched off.
+    for (const button of window.document.querySelectorAll("button[type=submit]")) assert.equal(button.disabled, true);
     assert.ok(window.document.body.innerHTML.includes("needs JavaScript"), "the page does not say it needs JavaScript");
   });
 

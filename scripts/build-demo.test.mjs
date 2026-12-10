@@ -56,6 +56,8 @@ describe("the demo build", () => {
       assert.ok(!html.includes("fonts.googleapis"), `${page} loads a remote font`);
       // No form the browser could submit by itself: nothing may leave the page, with or without JS.
       assert.ok(!html.includes('method="post"'), `${page} has a form that posts`);
+      // Switched off in the markup; demo.js hands them back once it has taken the forms over.
+      for (const [button] of html.matchAll(/<button type="submit"[^>]*>/g)) assert.match(button, /\sdisabled/);
       for (const [form] of html.matchAll(/<form[^>]*>/g)) {
         assert.match(form, /method="dialog"/);
         assert.ok(!form.includes("action="), `${page} has a form with an action: ${form}`);

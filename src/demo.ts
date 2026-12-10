@@ -61,6 +61,10 @@ function rewrites(lang: Lang): [string, string][] {
     // two forms by their marker.
     ['method="post" action="/inbox/answers"', 'method="dialog" data-demo="answers"'],
     ['method="post" action="/inbox/jobs/remove"', 'method="dialog" data-demo="jobs"'],
+    // Belt and braces for a browser old enough not to know `dialog` as a method, where the invalid
+    // value would fall back to GET and put the typed text in a URL: without the demo's own script
+    // there is no enabled submit button to press, and demo.js enables them as it takes over.
+    ['<button type="submit"', '<button type="submit" disabled'],
   ];
 }
 
@@ -189,6 +193,7 @@ function demoScript(m: Messages, data: DemoData, counts: Record<string, number>)
   // bulk.js reveals and binds "Clear selection" once, at load, so a card that arrives later needs
   // that done again. Its keyboard shortcuts are delegated on document and keep working by themselves.
   const prepare = (card) => {
+    for (const button of card.querySelectorAll("button[type=submit][disabled]")) button.disabled = false;
     for (const clear of card.querySelectorAll("button.clear-choice")) {
       clear.hidden = false;
       clear.addEventListener("click", () => {
@@ -297,6 +302,10 @@ function demoScript(m: Messages, data: DemoData, counts: Record<string, number>)
       flash(T.removed);
     });
   }
+  // The build ships every submit button switched off, so a page without this script cannot send
+  // anything, not even in a browser old enough to fall back to GET for method="dialog". They are
+  // handed back only now, with every listener in place, so no button is ever live without one.
+  for (const button of document.querySelectorAll("button[type=submit][disabled]")) button.disabled = false;
   // A link may name a tab (?tab=verlauf); the page itself is rendered with "Offen" selected. Clicking
   // the tab link is what push.js listens on - and only if it ran (it sets tabindex), because without
   // it the click would navigate back to this very page.
