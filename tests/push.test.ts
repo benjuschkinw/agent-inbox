@@ -5,6 +5,7 @@ import worker from "../src/index";
 import { BRAND_COLORS } from "../src/brand-icons";
 import { parseVapid } from "../src/config";
 import { MAX_SUBSCRIPTIONS, encryptPayload, isAllowedPushEndpoint, vapidAuthorization } from "../src/push";
+import { ICON_VERSION } from "../src/pwa";
 import type { Env as AppEnv } from "../src/env";
 import { base64urlDecode, base64urlEncode } from "../src/util";
 import {
@@ -390,8 +391,13 @@ describe("inbox page and PWA assets", () => {
       expect([...new Uint8Array(await ico.arrayBuffer()).slice(0, 4)]).toEqual([0, 0, 1, 0]); // ICONDIR, type 1 = icon
     }
     const m = (await (await call("/app/manifest.webmanifest")).json()) as { icons: { src: string; purpose: string }[]; theme_color: string; background_color: string };
-    expect(m.icons).toContainEqual(expect.objectContaining({ src: "/app/icon-maskable-512.png", sizes: "512x512", purpose: "maskable" }));
-    expect(m.icons).toContainEqual(expect.objectContaining({ src: "/app/icon-192.png", sizes: "192x192", purpose: "any" }));
+    // Every icon URL carries the cache-busting ?v=, and the route itself ignores the query.
+    expect(m.icons).toContainEqual(expect.objectContaining({ src: `/app/icon-maskable-512.png?v=${ICON_VERSION}`, sizes: "512x512", purpose: "maskable" }));
+    expect(m.icons).toContainEqual(expect.objectContaining({ src: `/app/icon-192.png?v=${ICON_VERSION}`, sizes: "192x192", purpose: "any" }));
+    expect(m.icons.every((i) => i.src.endsWith(`?v=${ICON_VERSION}`))).toBe(true);
+    const versioned = await call(`/app/icon-192.png?v=${ICON_VERSION}`);
+    expect(versioned.status).toBe(200);
+    expect(versioned.headers.get("Content-Type")).toBe("image/png");
     expect(m.theme_color).toBe(BRAND_COLORS.bg);
     expect(m.background_color).toBe(BRAND_COLORS.bg);
     expect((await call("/inbox/nope.js", { headers: await ownerHeaders() })).status).toBe(404);
