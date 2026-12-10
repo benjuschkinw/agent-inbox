@@ -6,7 +6,7 @@ When Claude Code, Codex, ChatGPT or any other MCP client is blocked on a decisio
 You get a push notification, answer in a phone-first inbox (one tap on a suggested option, free text, or voice), and
 the agent picks up your answer and carries on.
 
-https://github.com/user-attachments/assets/8d8d4a9a-868c-412c-8597-8ef15ccc9908
+https://github.com/user-attachments/assets/fbc5f039-5998-4957-9e4c-c9fac909ef7c
 
 <p align="center"><sub>The 35-second launch video: agents in Claude Code, Codex and ChatGPT (among them a Dot and a scheduled task) wait on decisions overnight, their questions land in one inbox, a push arrives on the phone, codex's question with a 09:00 deadline is answered with one tap on the recommended option, and the agent carries on. Then: what needs you and what runs without you, voice answers, J/K. Download: <a href="launch/out/launch-16x9.mp4">16:9</a> · <a href="launch/out/launch-9x16.mp4">9:16</a>. Phone screens are the real UI with demo data; <a href="https://benjuschkinw.github.io/agent-inbox/">try the demo</a> yourself.</sub></p>
 
