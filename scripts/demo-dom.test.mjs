@@ -28,7 +28,7 @@ after(() => rmSync(out, { recursive: true, force: true }));
 /**
  * A fresh page, as a reload would give: the scripts run in the order the page lists them.
  * Every way to the network is replaced by a recorder. Throwing alone would not do: a DOM swallows
- * exceptions thrown inside an event handler, so the attempt is written down and `quiet()` below
+ * exceptions thrown inside an event handler, so the attempt is written down and `await quiet()` below
  * checks the list from outside the handler, where a failure cannot be caught.
  */
 function openDemo({ search = "" } = {}) {
@@ -52,8 +52,13 @@ function openDemo({ search = "" } = {}) {
   return { document: window.document, window, calls, errors };
 }
 
-/** Nothing was requested, nothing was loaded from anywhere, and no handler blew up along the way. */
-function quiet(page, what) {
+/**
+ * Nothing was requested, nothing was loaded from anywhere, and no handler blew up along the way.
+ * Pending work runs first: a request handed to a timer or a promise would otherwise be attempted
+ * after the assertions had already passed.
+ */
+async function quiet(page, what) {
+  await page.window.happyDOM.waitUntilComplete();
   assert.deepEqual(page.calls, [], `${what}: the demo tried to reach the network`);
   assert.deepEqual(page.errors, [], `${what}: a script failed`);
   // Only the page's own three scripts, and no element that would fetch something on its own.
@@ -64,6 +69,7 @@ function quiet(page, what) {
     assert.equal(form.getAttribute("method"), "dialog", `${what}: a form can submit itself`);
     assert.equal(form.getAttribute("action"), null, `${what}: a form names a route`);
   }
+  await page.window.happyDOM.close(); // nothing of this page stays pending into the next test
 }
 
 const cards = (document, panel) => [...document.querySelectorAll(`#panel-${panel} article.item`)];
@@ -75,7 +81,7 @@ const idOf = (card) => card.id.slice("item-".length);
 const flash = (document) => document.getElementById("demo-flash")?.textContent ?? null;
 
 describe("the demo in a DOM", () => {
-  it("starts on the open questions and switches tabs without leaving the page", () => {
+  it("starts on the open questions and switches tabs without leaving the page", async () => {
     const page = openDemo();
     const { document } = page;
     assert.equal(shown(document), "offen");
@@ -87,18 +93,18 @@ describe("the demo in a DOM", () => {
     assert.equal(document.defaultView.location.search, "?tab=laeuft"); // the address follows, no navigation
     document.getElementById("tab-verlauf").click();
     assert.equal(shown(document), "verlauf");
-    quiet(page, "switching tabs");
+    await quiet(page, "switching tabs");
   });
 
-  it("opens the tab a link names", () => {
+  it("opens the tab a link names", async () => {
     for (const [search, expected] of [["?tab=verlauf", "verlauf"], ["?tab=laeuft", "laeuft"], ["?tab=nonsense", "offen"]]) {
       const page = openDemo({ search });
       assert.equal(shown(page.document), expected, search);
-      quiet(page, `opening ${search}`);
+      await quiet(page, `opening ${search}`);
     }
   });
 
-  it("moves an answered question into the history, with the option and the typed text", () => {
+  it("moves an answered question into the history, with the option and the typed text", async () => {
     const page = openDemo();
     const { document } = page;
     const before = document.querySelectorAll("#panel-verlauf article.hist").length;
@@ -120,10 +126,10 @@ describe("the demo in a DOM", () => {
     assert.match(tab(document, "verlauf"), /\(6\)$/);
     assert.equal(document.querySelector(".kpi .num").textContent, "2");
     assert.equal(flash(document), "1 answer sent.");
-    quiet(page, "sending an answer");
+    await quiet(page, "sending an answer");
   });
 
-  it("parks a question and brings the same one back, as often as you like", () => {
+  it("parks a question and brings the same one back, as often as you like", async () => {
     const page = openDemo();
     const { document } = page;
     const id = idOf(cards(document, "offen")[0]);
@@ -149,10 +155,10 @@ describe("the demo in a DOM", () => {
       assert.match(tab(document, "spaeter"), /\(1\)$/);
     }
     assert.equal(document.querySelectorAll("#panel-verlauf article.hist").length, 5);
-    quiet(page, "parking and bringing back");
+    await quiet(page, "parking and bringing back");
   });
 
-  it("keeps a moved card usable: its options can be chosen and cleared again", () => {
+  it("keeps a moved card usable: its options can be chosen and cleared again", async () => {
     const page = openDemo();
     const { document } = page;
     const id = idOf(cards(document, "offen")[0]);
@@ -167,10 +173,10 @@ describe("the demo in a DOM", () => {
     assert.ok(clear && !clear.hidden, "the moved card hides its 'clear selection' button");
     clear.click();
     assert.ok(!radio.checked, "'clear selection' does nothing on a moved card");
-    quiet(page, "using a moved card");
+    await quiet(page, "using a moved card");
   });
 
-  it("answers a parked question too, and empties a list cleanly", () => {
+  it("answers a parked question too, and empties a list cleanly", async () => {
     const page = openDemo();
     const { document } = page;
     cards(document, "spaeter")[0].querySelector("textarea").value = "Later is fine.";
@@ -181,10 +187,10 @@ describe("the demo in a DOM", () => {
     assert.ok(form.querySelector("p.empty"), "the emptied list says nothing is there");
     assert.ok(form.querySelector(".sendbar").hidden, "the emptied list keeps a send button");
     assert.equal(document.querySelector("#panel-verlauf article.hist pre").textContent, "Later is fine.");
-    quiet(page, "answering a parked question");
+    await quiet(page, "answering a parked question");
   });
 
-  it("removes one running entry and counts the groups again, but not the resting ones", () => {
+  it("removes one running entry and counts the groups again, but not the resting ones", async () => {
     const page = openDemo();
     const { document } = page;
     const running = tab(document, "laeuft");
@@ -202,10 +208,10 @@ describe("the demo in a DOM", () => {
     submit(resting.querySelector('form[data-demo="jobs"]'));
     assert.equal(tab(document, "laeuft"), after);
     assert.ok(!document.querySelector("#panel-laeuft details.ruht"), "the emptied group stays behind");
-    quiet(page, "removing a running entry");
+    await quiet(page, "removing a running entry");
   });
 
-  it("forgets everything on reload", () => {
+  it("forgets everything on reload", async () => {
     const first = openDemo();
     first.document.querySelector("#panel-offen textarea").value = "half written";
     submit(formIn(first.document, "offen"));
@@ -215,31 +221,40 @@ describe("the demo in a DOM", () => {
     assert.equal(cards(second.document, "offen").length, 3);
     assert.equal(second.document.querySelector("#panel-offen textarea").value, "");
     assert.equal(flash(second.document), null);
-    quiet(second, "after a reload");
+    await quiet(second, "after a reload");
   });
 
-  it("cannot send anything even when its own script never runs", () => {
-    // No demo.js at all: a visitor with JavaScript off, or a file that failed to load.
+  it("has nothing to press when its own script never runs", async () => {
+    // A visitor with JavaScript off, or a demo.js that failed to load. A DOM does not run the
+    // browser's form submission algorithm, so what this pins is the markup that makes submission
+    // impossible - method="dialog" with no ancestor dialog ends the algorithm before any request,
+    // and for a browser too old to know that value there is no enabled button to press. That a
+    // real browser sends nothing was checked in Chrome with script execution switched off.
     const window = new Window({ url: "https://example.test/agent-inbox/" });
     const calls = [];
     window.fetch = (...args) => calls.push(String(args[0]));
     window.document.write(html);
     const form = window.document.querySelector('form[data-demo="answers"]');
     form.querySelector("textarea").value = "something private";
-    const event = new window.Event("submit", { bubbles: true, cancelable: true });
-    form.dispatchEvent(event);
-    // Nobody prevents it, and it still goes nowhere: method="dialog" with no <dialog> around it ends
-    // the submission algorithm before a request, and there is no action to send to.
-    assert.equal(event.defaultPrevented, false);
     assert.equal(form.getAttribute("method"), "dialog");
     assert.equal(form.getAttribute("action"), null);
+
+    let submits = 0;
+    form.addEventListener("submit", () => submits++);
+    const button = form.querySelector("button[type=submit]");
+    assert.equal(button.disabled, true, "the send button is live on a page without the demo script");
+    button.click();
+    assert.equal(submits, 0, "a dead send button still started a submission");
+    // ...and the check above is not vacuous: an enabled button does start one in this DOM.
+    button.disabled = false;
+    button.click();
+    assert.equal(submits, 1);
     assert.deepEqual(calls, []);
-    // And there is nothing to press in the first place: the markup ships its buttons switched off.
-    for (const button of window.document.querySelectorAll("button[type=submit]")) assert.equal(button.disabled, true);
     assert.ok(window.document.body.innerHTML.includes("needs JavaScript"), "the page does not say it needs JavaScript");
+    await window.happyDOM.close();
   });
 
-  it("does nothing at all on a page that is not a demo", () => {
+  it("does nothing at all on a page that is not a demo", async () => {
     const window = new Window({ url: "https://example.test/inbox" });
     window.document.write(html.replace(' data-pf-demo="1"', ""));
     window.eval(readFileSync(path.join(out, "demo.js"), "utf8"));
@@ -248,5 +263,6 @@ describe("the demo in a DOM", () => {
     form.dispatchEvent(event);
     assert.equal(event.defaultPrevented, false, "demo.js intercepted a form on a page that is no demo");
     assert.equal(window.document.querySelectorAll("#panel-offen article.item").length, 3);
+    await window.happyDOM.close();
   });
 });
