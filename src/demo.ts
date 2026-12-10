@@ -23,10 +23,10 @@ import { groupJobs, renderHistoryItem, renderInboxBody, renderOpenItem } from ".
  */
 
 /** Where "Deploy your own" and the README note point. */
-export const QUICKSTART_URL = "https://github.com/benjuschkinw/agent-inbox#quickstart";
+const QUICKSTART_URL = "https://github.com/benjuschkinw/agent-inbox#quickstart";
 
 /** English at /, German at /de/. Each directory is self-contained, so every URL in a page is a plain same-directory one. */
-export const DEMO_LANGS: Lang[] = ["en", "de"];
+const DEMO_LANGS: Lang[] = ["en", "de"];
 
 const dirOf = (lang: Lang): string => (lang === "en" ? "" : `${lang}/`);
 
@@ -59,7 +59,7 @@ function rewrites(lang: Lang): [string, string][] {
   ];
 }
 
-export function relativize(html: string, lang: Lang): string {
+function relativize(html: string, lang: Lang): string {
   let out = html;
   for (const [from, to] of rewrites(lang)) out = out.split(from).join(to);
   // Left over are only same-directory URLs and plain https links the human may follow. A root-absolute

@@ -28,6 +28,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # configure-pages reads the repository's Pages settings (GET /repos/{owner}/{repo}/pages) to
+      # report the site URL. Read is enough: `enablement` stays false, so this workflow never turns
+      # Pages on by itself - until the owner has, this job fails with "Get Pages site failed".
+      pages: read
     steps:
       # checkout and setup-node pinned to the same majors as .github/workflows/ci.yml.
       - uses: actions/checkout@v4
