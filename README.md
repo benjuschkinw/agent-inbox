@@ -196,9 +196,14 @@ absolute horizon (`LIFETIMES.maxGrant` in `src/grant-lifetime.ts`), counted from
 the library itself wrote. A refresh past the horizon is answered with `invalid_grant` and **revokes** the grant and its
 tokens; the connection, its history and its label stay, so the agent can authorize again and take the connection over
 ("take over an existing connection" on the consent screen). Because the library also caps an access token at the
-grant's remaining lifetime, no token issued from a grant outlives its horizon. The ceiling cannot be slid: the creation
-time is read from KV on every refresh, never from the client, and a KV read failure refuses the refresh
-(`temporarily_unavailable`, retryable) instead of falling back to the unbounded lifetime.
+grant's remaining lifetime, no token issued from a grant outlives its horizon (a grant may end a few seconds *before*
+it, because the lifetime is measured against a clock read slightly earlier than the one the library stores against).
+
+The ceiling cannot be slid: the creation time is read from KV on every refresh, never taken from the client or from the
+grant's props, and anything unusable in its place ends the grant rather than lifting the limit. A refresh whose KV read
+fails is refused instead of falling back to the unbounded lifetime — the check itself answers `temporarily_unavailable`
+with `Retry-After`, and a failure of the library's own earlier read surfaces as a server error; neither issues a token
+and neither changes the grant, so the client simply retries.
 
 **Refresh token rotation** is always on: every refresh returns a new refresh token, and the one used for it stays valid
 until its replacement is itself used for a refresh. A client whose token response was lost can therefore retry with the

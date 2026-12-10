@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LIFETIMES, boundedIdleTTL } from "../src/grant-lifetime";
 import {
   ORIGIN,
@@ -226,6 +226,18 @@ describe("RFC 7009 token revocation", () => {
 // ---------------------------------------------------------------- absolute grant lifetime
 
 describe("absolute grant lifetime", () => {
+  it("reads the creation time the library really writes: Unix seconds on the grant record", async () => {
+    // Pins the one field of the library's record the ceiling depends on. If a future version
+    // changed its name or unit, this fails here instead of quietly lifting the ceiling in production.
+    const label = uniqueLabel("abs-contract");
+    await connectOAuth(label);
+    const { value } = await grantRecord(await connectionIdFor(label));
+    const now = Math.floor(Date.now() / 1000);
+    expect(typeof value.createdAt).toBe("number");
+    expect(value.createdAt).toBeGreaterThan(now - 300);
+    expect(value.createdAt).toBeLessThanOrEqual(now + 5);
+  });
+
   it("clamps the slid expiry to the horizon of the grant's creation", async () => {
     const label = uniqueLabel("abs-cap");
     const { refresh: refreshToken, clientId } = await connectOAuth(label);
@@ -239,8 +251,11 @@ describe("absolute grant lifetime", () => {
     expect(body.expires_in).toBe(LIFETIMES.accessToken);
 
     const { value } = await grantRecord(id);
-    // Without the ceiling this would be now + 90 days, i.e. 10 days past the horizon.
-    expect(value.expiresAt).toBe(createdAt + LIFETIMES.maxGrant);
+    // Without the ceiling this would be now + 90 days, i.e. 10 days past the horizon. With it the
+    // grant ends at the horizon, or a few seconds before it (SETTLE_MARGIN), never after.
+    const horizon = createdAt + LIFETIMES.maxGrant;
+    expect(value.expiresAt).toBeLessThanOrEqual(horizon);
+    expect(value.expiresAt).toBeGreaterThan(horizon - 60);
   });
 
   it("gives a grant created before the ceiling existed the horizon from its own creation", async () => {
@@ -337,20 +352,68 @@ describe("absolute grant lifetime", () => {
     });
   });
 
+  it("never lets the horizon move when the read itself takes time", async () => {
+    const label = uniqueLabel("abs-slow");
+    const { refresh: refreshToken, clientId } = await connectOAuth(label);
+    const id = await connectionIdFor(label);
+    const base = Math.floor(Date.now() / 1000);
+    const createdAt = base - (LIFETIMES.maxGrant - 3600); // one hour of horizon left
+    await patchGrant(id, { createdAt, expiresAt: base + LIFETIMES.refreshIdle });
+
+    // Every read of the grant record costs three seconds of wall clock; the grant must still end
+    // at its horizon, not three seconds (per read) later.
+    let offset = 0;
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset * 1000);
+    const slow = new Proxy(env.OAUTH_KV, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target) as unknown;
+        if (prop === "get") {
+          return async (key: string, options?: unknown) => {
+            if (typeof key === "string" && key.startsWith("grant:")) offset += 3;
+            return (target.get as (k: string, o?: unknown) => Promise<unknown>)(key, options);
+          };
+        }
+        return typeof value === "function" ? (value as Function).bind(target) : value;
+      },
+    });
+    try {
+      const refreshed = await call(
+        "/oauth/token",
+        { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: formBody({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId }) },
+        { OAUTH_KV: slow },
+      );
+      expect(refreshed.status).toBe(200);
+      expect(offset).toBeGreaterThanOrEqual(6); // the library's read plus ours
+    } finally {
+      clock.mockRestore();
+    }
+    const { value } = await grantRecord(id);
+    expect(value.expiresAt).toBeLessThanOrEqual(createdAt + LIFETIMES.maxGrant);
+  });
+
   it("clamps, never extends, and never returns a TTL below the KV minimum", async () => {
     const createdAt = 1_000_000;
     const kv = { get: async () => ({ createdAt }) } as unknown as KVNamespace;
     const at = (seconds: number) => ({ kv, userId: "oauth-x", grantId: "g", idleTTL: LIFETIMES.refreshIdle, now: seconds * 1000 });
+    const margin = 5; // SETTLE_MARGIN: the library anchors the expiry to its own later clock read
     expect(await boundedIdleTTL(at(createdAt + 1))).toBe(LIFETIMES.refreshIdle);
-    expect(await boundedIdleTTL(at(createdAt + 100 * DAY))).toBe(LIFETIMES.maxGrant - 100 * DAY);
-    expect(await boundedIdleTTL(at(createdAt + LIFETIMES.maxGrant - 60))).toBe(60);
-    await expect(boundedIdleTTL(at(createdAt + LIFETIMES.maxGrant - 59))).rejects.toMatchObject({ code: "invalid_grant" });
+    expect(await boundedIdleTTL(at(createdAt + 100 * DAY))).toBe(LIFETIMES.maxGrant - 100 * DAY - margin);
+    expect(await boundedIdleTTL(at(createdAt + LIFETIMES.maxGrant - 60 - margin))).toBe(60);
+    await expect(boundedIdleTTL(at(createdAt + LIFETIMES.maxGrant - 59 - margin))).rejects.toMatchObject({ code: "invalid_grant" });
     await expect(boundedIdleTTL(at(createdAt + LIFETIMES.maxGrant + DAY))).rejects.toMatchObject({ code: "invalid_grant" });
     // A missing record is treated as gone, not as a fresh grant.
     const empty = { get: async () => null } as unknown as KVNamespace;
     await expect(
       boundedIdleTTL({ kv: empty, userId: "oauth-x", grantId: "g", idleTTL: LIFETIMES.refreshIdle }),
     ).rejects.toMatchObject({ code: "invalid_grant" });
+    // A creation time in the future (e.g. milliseconds instead of seconds) must not lift the ceiling.
+    const future = { get: async () => ({ createdAt: Date.now() }) } as unknown as KVNamespace;
+    await expect(
+      boundedIdleTTL({ kv: future, userId: "oauth-x", grantId: "g", idleTTL: LIFETIMES.refreshIdle }),
+    ).rejects.toMatchObject({ code: "invalid_grant" });
+    const skewed = { get: async () => ({ createdAt: Math.floor(Date.now() / 1000) + 60 }) } as unknown as KVNamespace;
+    expect(await boundedIdleTTL({ kv: skewed, userId: "oauth-x", grantId: "g", idleTTL: LIFETIMES.refreshIdle })).toBe(LIFETIMES.refreshIdle);
   });
 });
 
