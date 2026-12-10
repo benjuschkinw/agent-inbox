@@ -5,6 +5,8 @@ import { Backdrop, Glow, GradientText, Headline, Lockup, ease, rise, setupColor,
 
 export const URL_TEXT = "github.com/benjuschkinw/agent-inbox";
 export const CLIENTS = "Claude Code · Codex · ChatGPT · any MCP client";
+/** The static demo (README "Try the demo"); shown on the film's end card only, the social stills stay as they are. */
+export const DEMO_TEXT = "benjuschkinw.github.io/agent-inbox";
 
 /** The closing card; also used for the social stills (animate={false}). */
 export const EndCard: React.FC<{ animate?: boolean; compact?: boolean }> = ({ animate = true, compact = false }) => {
@@ -34,6 +36,11 @@ export const EndCard: React.FC<{ animate?: boolean; compact?: boolean }> = ({ an
         <div style={{ display: "flex", flexDirection: "column", gap: compact ? 10 : 16, opacity: animate ? ease(frame, 60, 90) : 1 }}>
           <div style={{ fontFamily: mono, fontSize: compact ? 24 : vertical ? 30 : 32, color: C.muted }}>{CLIENTS}</div>
           <div style={{ fontFamily: mono, fontSize: compact ? 28 : vertical ? 34 : 38, color: C.fg }}>{URL_TEXT}</div>
+          {!compact && animate && (
+            <div style={{ fontFamily: mono, fontSize: vertical ? 30 : 32, color: C.muted, opacity: ease(frame, 100, 130), marginTop: vertical ? 10 : 14 }}>
+              Try the demo <span style={{ color: C.fg }}>{DEMO_TEXT}</span>
+            </div>
+          )}
         </div>
       </AbsoluteFill>
     </AbsoluteFill>
