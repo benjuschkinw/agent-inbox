@@ -101,7 +101,8 @@ const Guard: React.FC<{ s: number }> = ({ s }) => {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 30 * s }}>
       {row("agents", "OAuth 2.1", 0)}
-      {row("you", "Cloudflare Access, checked again in the Worker", 1)}
+      {row("you", "Cloudflare Access", 1)}
+      {row("worker", "checks Access again", 2)}
     </div>
   );
 };
@@ -135,8 +136,8 @@ export const Features: React.FC = () => {
     ["Running jobs\nat a glance.", <Running scale={vertical ? 1.08 : 0.86} />],
     ["Answer by voice.", <Voice s={s} />],
     ["J / K to move.\n1–9 to pick.", <Keys s={vertical ? 1.05 : 1} />],
-    ["Self-hosted on your\nCloudflare Worker.", <Deploy s={vertical ? 0.82 : 0.9} />],
-    ["OAuth for agents.\nCloudflare Access for you.", <Guard s={vertical ? 0.78 : 0.66} />],
+    ["Self-hosted on your\nCloudflare Worker.", <Deploy s={vertical ? 1 : 0.9} />],
+    ["OAuth for agents.\nCloudflare Access for you.", <Guard s={vertical ? 1 : 0.92} />],
   ];
   return (
     <AbsoluteFill>

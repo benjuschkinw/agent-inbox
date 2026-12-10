@@ -119,7 +119,7 @@ export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; 
         ))}
       </g>
       {a?.kind === "circle" ? <circle cx={a.cx} cy={a.cy} r={a.r} fill={acc} opacity={accentOpacity} /> : null}
-      {a?.kind === "rect" ? <rect x={a.x} y={a.y} width={a.w} height={a.h} rx={a.rx} fill={acc} opacity={accentOpacity} /> : null}
+      {a?.kind === "rect" ? <rect x={a.x} y={a.y} width={a.w} height={a.h} rx={a.rx} fill={acc} opacity={accentOpacity} transform={a.rotate ? `rotate(${a.rotate} ${a.x! + a.w! / 2} ${a.y! + a.h! / 2})` : undefined} /> : null}
     </svg>
   );
 };

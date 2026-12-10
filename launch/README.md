@@ -29,8 +29,9 @@ drawn on a 24-unit grid and have a heavier `small` cut for 16/32 px.
 
 Signal: near-black `#0d0d0c`, paper white `#f2efe8`, one amber accent `#ff9f0a` (`#e88600` on light backgrounds),
 Inter Tight for the wordmark and headlines, Geist Mono for terminal text. The mark is an inbox tray holding one
-amber card: the question waiting for you (picked by blind reading tests). Amber appears only on that card and on
-"waiting" states. Every scene aligns its text to one left margin; all motion uses one easing curve.
+tilted amber card: the question someone left for you (picked by blind reading tests). Amber appears only on that card and on
+"waiting" states. The app UI (`src/html.ts`) uses the same palette: ink/paper buttons, amber only for the Recommended
+chip (dark text), status dots, waiting/urgent badges and the text-field focus halo. Every scene aligns its text to one left margin; all motion uses one easing curve.
 
 `post` is a light brand: its end card and stills are done, but the full video would still need light-mode UI captures
 and light terminal panels before it could ship in that direction.

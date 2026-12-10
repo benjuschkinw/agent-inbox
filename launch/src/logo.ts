@@ -18,6 +18,8 @@ export interface Accent {
   y?: number;
   w?: number;
   h?: number;
+  /** rect only: rotation in degrees around the rect's centre. */
+  rotate?: number;
   rx?: number;
 }
 
@@ -51,9 +53,9 @@ export const MARKS: Record<MarkId, MarkDef> = {
     },
     small: { stroke: 6, paths: ["M8 31 H21 L24.5 37 H39.5 L43 31 H56 V45 A8 8 0 0 1 48 53 H16 A8 8 0 0 1 8 45 Z", "M21.5 11 L30.5 18 L21.5 25"] },
   },
-  // Signal: the inbox tray (front with its notch, back edge in perspective) holding one amber card:
-  // the question waiting for you. Chosen by blind reading tests ("envelope in an inbox tray").
-  // The card rests on the front edge; the figure is optically centred on the grid.
+  // Signal: the inbox tray (front with its notch, back edge in perspective) holding one tilted amber card:
+  // the question someone left for you. Chosen by blind reading tests: "note waiting in inbox"; the tilt
+  // keeps it from reading as a stock inbox glyph.
   signal: {
     grid: 24,
     caps: "round",
@@ -64,7 +66,7 @@ export const MARKS: Record<MarkId, MarkDef> = {
         "M3 12.25 H8 L9.5 14.75 H14.5 L16 12.25 H21 V16.75 A2.5 2.5 0 0 1 18.5 19.25 H5.5 A2.5 2.5 0 0 1 3 16.75 Z",
         "M3 12.25 L5.5 4.75 H18.5 L21 12.25",
       ],
-      accent: { kind: "rect", x: 8, y: 8.25, w: 8, h: 3, rx: 0.75 },
+      accent: { kind: "rect", x: 8.2, y: 6.55, w: 7.6, h: 3.2, rx: 0.75, rotate: -12 },
     },
     small: {
       stroke: 2.6,
@@ -72,7 +74,7 @@ export const MARKS: Record<MarkId, MarkDef> = {
         "M2.75 12.5 H7.75 L9.25 15 H14.75 L16.25 12.5 H21.25 V17 A2.75 2.75 0 0 1 18.5 19.75 H5.5 A2.75 2.75 0 0 1 2.75 17 Z",
         "M2.75 12.5 L5.25 4.5 H18.75 L21.25 12.5",
       ],
-      accent: { kind: "rect", x: 7.5, y: 7.6, w: 9, h: 3.6, rx: 0.75 },
+      accent: { kind: "rect", x: 7.7, y: 7, w: 8.6, h: 3, rx: 0.75, rotate: -10 },
     },
   },
   // Post: an open tray holding the prompt: `›` and the cursor (accent) sit inside it, one picture.
@@ -117,10 +119,16 @@ export interface LogoColors {
   gradient?: [string, string];
 }
 
+/** SVG transform attribute for a rotated rect accent (empty when unrotated). */
+export function rectRotate(a: Accent): string {
+  if (!a.rotate) return "";
+  return ` transform="rotate(${a.rotate} ${a.x! + a.w! / 2} ${a.y! + a.h! / 2})"`;
+}
+
 function accentSvg(a: Accent, fill: string): string {
   return a.kind === "circle"
     ? `<circle cx="${a.cx}" cy="${a.cy}" r="${a.r}" fill="${fill}"/>`
-    : `<rect x="${a.x}" y="${a.y}" width="${a.w}" height="${a.h}" rx="${a.rx ?? 0}" fill="${fill}"/>`;
+    : `<rect x="${a.x}" y="${a.y}" width="${a.w}" height="${a.h}" rx="${a.rx ?? 0}" fill="${fill}"${rectRotate(a)}/>`;
 }
 
 /** The mark's inner SVG (no <svg> wrapper), in the mark's own grid units. */

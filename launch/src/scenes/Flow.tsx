@@ -56,12 +56,12 @@ const Stepper: React.FC<{ active: number; size: number; compact?: boolean }> = (
   compact ? (
     <div style={{ fontFamily: mono, fontSize: size, color: C.fg }}>
       <span style={{ color: C.to }}>{String(active + 1).padStart(2, "0")}</span>
-      <span style={{ color: C.dim }}> / 04 </span> {STEPS[active]}
+      <span style={{ color: C.muted }}> / 04 </span> {STEPS[active]}
     </div>
   ) : (
     <div style={{ display: "flex", gap: size * 1.1, fontFamily: mono, fontSize: size }}>
       {STEPS.map((s, i) => (
-        <div key={s} style={{ color: i === active ? C.fg : C.dim, display: "flex", alignItems: "center", gap: size * 0.45 }}>
+        <div key={s} style={{ color: i === active ? C.fg : C.muted, display: "flex", alignItems: "center", gap: size * 0.45 }}>
           <span style={{ color: i === active ? C.to : C.dim }}>{String(i + 1).padStart(2, "0")}</span>
           {s}
         </div>
@@ -112,6 +112,32 @@ const LockScreen: React.FC<{ w: number }> = ({ w }) => {
   );
 };
 
+/** The one sentence that matters in each beat, large enough to read on a phone. */
+const BEATS = [
+  { from: 0, label: "codex asks", text: "Merge PR #214 although one flaky test is red?" },
+  { from: T.tapOption + 4, label: "you answer", text: "Merge and mark the test flaky" },
+  { from: T.received, label: "codex continues", text: "Marking the test flaky, merging #214." },
+];
+
+const Caption: React.FC<{ size: number; width: number; style: React.CSSProperties }> = ({ size, width, style }) => {
+  const f = useCurrentFrame();
+  return (
+    <div style={{ position: "absolute", width, ...style }}>
+      {BEATS.map((b, i) => {
+        const next = BEATS[i + 1]?.from;
+        const o = Math.min(ease(f, b.from + (i ? 0 : 6), b.from + 16), next === undefined ? 1 : ease(f, next - 8, next, [1, 0]));
+        if (o <= 0) return null;
+        return (
+          <div key={b.label} style={{ position: "absolute", top: 0, opacity: o, transform: `translateY(${(1 - o) * 12}px)` }}>
+            <div style={{ fontFamily: mono, fontSize: size * 0.5, color: i === 1 ? C.orange : C.muted, marginBottom: size * 0.25 }}>{b.label}</div>
+            <div style={{ fontFamily: sans, fontWeight: 600, fontSize: size, lineHeight: 1.12, letterSpacing: B.headlineTracking, color: C.fg, textWrap: "balance" } as React.CSSProperties}>{b.text}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 /** What the phone screen shows over time. */
 const Screen: React.FC<{ w: number }> = ({ w }) => {
   const f = useCurrentFrame();
@@ -147,9 +173,9 @@ export const Flow: React.FC = () => {
   const w = vertical ? 540 : 400;
   const frameW = w + Math.round(w * 0.035) * 2;
   const term = vertical
-    ? { left: margin, top: 150, width: 1080 - 2 * margin, font: 23 }
-    : { left: margin, top: 200, width: 1040, font: 26 };
-  const phone = vertical ? { left: (1080 - frameW) / 2, top: 690 } : { left: 1320, top: 125 };
+    ? { left: margin, top: 330, width: 1080 - 2 * margin, font: 19 }
+    : { left: margin, top: 400, width: 1040, font: 22 };
+  const phone = vertical ? { left: (1080 - frameW) / 2, top: 760 } : { left: 1320, top: 125 };
   return (
     <AbsoluteFill>
       <Backdrop />
@@ -164,6 +190,7 @@ export const Flow: React.FC = () => {
         font={term.font}
         style={{ left: term.left, top: term.top, opacity: ease(f, 0, 16) * (1 - 0.75 * push), transform: `translateY(${ease(f, 0, 30, [16, 0])}px)` }}
       />
+      <Caption size={vertical ? 50 : 54} width={vertical ? 1080 - 2 * margin : 740} style={{ left: margin, top: vertical ? 150 : 190 }} />
       {(() => {
         // The push-in keeps the card's focus point F on screen and carries it to the target point.
         const bezel = Math.round(w * 0.035);
