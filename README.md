@@ -8,7 +8,7 @@ the agent picks up your answer and carries on.
 
 https://github.com/user-attachments/assets/8d8d4a9a-868c-412c-8597-8ef15ccc9908
 
-<p align="center"><sub>The 35-second launch video: <a href="launch/out/launch-16x9.mp4">16:9</a> · <a href="launch/out/launch-9x16.mp4">9:16</a>. Phone screens are the real UI with demo data.</sub></p>
+<p align="center"><sub>The 35-second launch video: Claude Code, Codex and ChatGPT agents wait on decisions overnight, their questions land in one inbox, a push arrives on the phone, the recommended option is tapped and sent, and the agent carries on. Download: <a href="launch/out/launch-16x9.mp4">16:9</a> · <a href="launch/out/launch-9x16.mp4">9:16</a>. Phone screens are the real UI with demo data.</sub></p>
 
 **Works with** Claude Code · Codex · ChatGPT (including scheduled tasks and Dots) · any MCP client that supports remote
 servers with OAuth, or a static token.
