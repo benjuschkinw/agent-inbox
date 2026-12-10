@@ -136,9 +136,11 @@ The consent screen opens in your browser behind Access; there you name the conne
   connection. To keep Codex on its own connection, disable that app for Codex in `~/.codex/config.toml`
   (`[apps.<app id>]` with `enabled = false`).
 - **ChatGPT:** add `https://<host>/mcp` as a custom MCP server (it signs in with OAuth). Scheduled tasks and
-  Dots reach the inbox through that same app and therefore the same connection; give them the inbox rules in their
-  task text, because they do not read your other agents' instructions. A Dot may first ask you in its chat to confirm
-  a request that another agent sent it.
+  Dots reach the inbox through that same app and therefore the same connection. They do not read your other agents'
+  instructions: give a scheduled task the inbox rules in its task text, and a Dot in Settings → Personalization →
+  Custom instructions → Dot. A Dot may first ask you in its chat to confirm a request that another agent sent it.
+  ChatGPT keeps the tool list it saw when you added the app; after updating the server, open the app under
+  Settings → Plugins and click "Refresh tools", or new tools such as `report_status` stay invisible.
 - **Clients without OAuth** (scripts, some CLIs): use a static token (see `STATIC_TOKEN_HASHES` below) as
   `Authorization: Bearer <token>`.
 
