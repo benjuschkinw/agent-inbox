@@ -3,11 +3,11 @@ import { AbsoluteFill, Easing, Img, Sequence, interpolate, staticFile, useCurren
 import { B, C, mono, sans } from "../theme";
 import { Backdrop, Glow, Headline, ease, useLayout } from "../ui";
 
-export const CUT = 120; // 2 s per feature
+export const CUT = 120; // features run CUT × 5 frames in all
 const CLAMP = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
 /** A window onto real UI screenshots (2x, 780 px wide): layers cross-fade, `y` pans in image pixels. */
-const Screen: React.FC<{ layers: [string, number][]; y: number; scale: number; h?: number; children?: React.ReactNode }> = ({ layers, y, scale, h = 1090, children }) => (
+const Screen: React.FC<{ layers: [string, number][]; y: number; scale: number; h?: number; children?: React.ReactNode }> = ({ layers, y, scale, h = 980, children }) => (
   <div style={{ position: "relative", width: 780 * scale, height: h * scale, overflow: "hidden", borderRadius: 28 * scale, boxShadow: `0 0 0 1.5px ${C.line}`, background: C.bg }}>
     {layers.map(([src, o]) => (
       <Img key={src} src={staticFile(`ui/${src}.png`)} style={{ position: "absolute", left: 0, top: -y * scale, width: 780 * scale, opacity: o }} />
@@ -74,13 +74,15 @@ const Keys: React.FC<{ scale: number }> = ({ scale }) => {
     y = interpolate(f, [at, at + 22], [y, TOPS[target] - 150], { ...CLAMP, easing: Easing.bezier(0.22, 1, 0.36, 1) });
     if (f >= at) card = target;
   }
+  return <Screen layers={[[`jk${card + 1}`, 1]]} y={y} scale={scale} />;
+};
+
+const KeyRow: React.FC<{ scale: number }> = ({ scale }) => {
+  const f = useCurrentFrame();
   const down = PRESSES.find(([at]) => f >= at && f < at + 10)?.[1];
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 30 * scale }}>
-      <Screen layers={[[`jk${card + 1}`, 1]]} y={y} scale={scale} h={920} />
-      <div style={{ display: "flex", gap: 22 * scale }}>
-        {["J", "K"].map((k) => <Key key={k} k={k} s={scale} down={down === k} />)}
-      </div>
+    <div style={{ display: "flex", gap: 22 * scale }}>
+      {["J", "K"].map((k) => <Key key={k} k={k} s={scale} down={down === k} />)}
     </div>
   );
 };
@@ -121,10 +123,10 @@ const Guard: React.FC<{ s: number }> = ({ s }) => {
 };
 
 /** One feature: headline on the shared left margin, the proof beside it (landscape) or above it (portrait). */
-const Cut: React.FC<{ line: string; stack?: boolean; children: React.ReactNode }> = ({ line, stack, children }) => {
+const Cut: React.FC<{ line: string; dur: number; stack?: boolean; children: React.ReactNode }> = ({ line, dur, stack, children }) => {
   const f = useCurrentFrame();
   const { vertical, margin } = useLayout();
-  const o = Math.min(ease(f, 0, 12), ease(f, CUT - 10, CUT, [1, 0]));
+  const o = Math.min(ease(f, 0, 12), ease(f, dur - 10, dur, [1, 0]));
   const enter = ease(f, 0, 30, [24, 0]);
   // `\n` marks the landscape line break; portrait wraps naturally at its narrower measure.
   const head = <Headline size={vertical ? 76 : 74} style={{ whiteSpace: "pre-line", transform: `translateY(${enter}px)` }}>{vertical ? line.replace("\n", " ") : line}</Headline>;
@@ -148,26 +150,76 @@ const Cut: React.FC<{ line: string; stack?: boolean; children: React.ReactNode }
   );
 };
 
-/** 20–30 s: one line per feature. */
+/** Running → voice → J/K: one phone window stays on screen while the real UI changes inside it. */
+const PHONE_CUTS: [string, number][] = [["Running jobs\nat a glance.", 110], ["Answer by voice.", 120], ["J / K to jump\nbetween questions.", 120]];
+const PHONE_END = PHONE_CUTS.reduce((t, [, d]) => t + d, 0);
+const starts = PHONE_CUTS.map((_, i) => PHONE_CUTS.slice(0, i).reduce((t, [, d]) => t + d, 0));
+const XF = 12; // cross-fade frames inside the window
+
+const PhoneSection: React.FC = () => {
+  const f = useCurrentFrame();
+  const { vertical, margin } = useLayout();
+  const scale = vertical ? 1.08 : 0.86;
+  const o = Math.min(ease(f, 0, 12), ease(f, PHONE_END - 10, PHONE_END, [1, 0]));
+  const enter = ease(f, 0, 30, [24, 0]);
+  const keys = Math.min(ease(f, starts[2], starts[2] + XF), 1);
+  const views = [<Running scale={scale} />, <Voice scale={scale} />, <Keys scale={scale} />];
+  const phone = (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 30 * scale, transform: `translateY(${enter}px)` }}>
+      <div style={{ position: "relative", width: 780 * scale, height: 980 * scale }}>
+        {views.map((v, i) => (
+          <Sequence key={i} from={starts[i]} durationInFrames={PHONE_CUTS[i][1] + XF} layout="none">
+            <div style={{ position: "absolute", inset: 0, opacity: i === 0 ? 1 : ease(f, starts[i], starts[i] + XF) }}>{v}</div>
+          </Sequence>
+        ))}
+      </div>
+      <div style={{ opacity: keys }}>
+        <Sequence from={starts[2]} layout="none"><KeyRow scale={scale} /></Sequence>
+      </div>
+    </div>
+  );
+  const heads = (
+    <div style={{ display: "grid" }}>
+      {PHONE_CUTS.map(([line, dur], i) => {
+        const a = starts[i];
+        const ho = Math.min(i === 0 ? 1 : ease(f, a, a + 12), i === PHONE_CUTS.length - 1 ? 1 : ease(f, a + dur - 8, a + dur, [1, 0]));
+        return (
+          <Headline key={i} size={vertical ? 76 : 74} style={{ gridArea: "1 / 1", whiteSpace: "pre-line", opacity: ho, transform: `translateY(${ease(f, a, a + 24, [i === 0 ? 0 : 16, 0])}px)` }}>
+            {vertical ? line.replace("\n", " ") : line}
+          </Headline>
+        );
+      })}
+    </div>
+  );
+  return vertical ? (
+    <AbsoluteFill style={{ opacity: o, padding: `0 ${margin}px`, justifyContent: "center", gap: 90 }}>
+      <div style={{ alignSelf: "center" }}>{phone}</div>
+      {heads}
+    </AbsoluteFill>
+  ) : (
+    <AbsoluteFill style={{ opacity: o, flexDirection: "row", alignItems: "center", paddingLeft: margin }}>
+      <div style={{ width: 900 }}>{heads}</div>
+      <div style={{ flex: 1, display: "flex", justifyContent: "center", paddingRight: margin / 2 }}>{phone}</div>
+    </AbsoluteFill>
+  );
+};
+
+/** 20–30 s: the phone features, then setup, then security (held longest: three relationships to read). */
+const DEPLOY = 100;
 export const Features: React.FC = () => {
   const { vertical } = useLayout();
-  const phone = vertical ? 1.08 : 0.86;
-  const cuts: [string, React.ReactNode, boolean?][] = [
-    ["Running jobs\nat a glance.", <Running scale={phone} />],
-    ["Answer by voice.", <Voice scale={phone} />],
-    ["J / K to jump\nbetween questions.", <Keys scale={phone} />],
-    ["Self-hosted on your\nCloudflare Worker.", <Deploy s={vertical ? 1.05 : 1.5} />, true],
-    ["OAuth for agents.\nCloudflare Access for you.", <Guard s={vertical ? 1.25 : 1.75} />, true],
-  ];
+  const guard = CUT * 5 - PHONE_END - DEPLOY;
   return (
     <AbsoluteFill>
       <Backdrop />
       <Glow size={1000} y="42%" opacity={0.35} />
-      {cuts.map(([line, el, stack], i) => (
-        <Sequence key={i} from={i * CUT} durationInFrames={CUT}>
-          <Cut line={line} stack={stack}>{el}</Cut>
-        </Sequence>
-      ))}
+      <Sequence durationInFrames={PHONE_END}><PhoneSection /></Sequence>
+      <Sequence from={PHONE_END} durationInFrames={DEPLOY}>
+        <Cut line={"Self-hosted on your\nCloudflare Worker."} dur={DEPLOY} stack><Deploy s={vertical ? 1.05 : 1.5} /></Cut>
+      </Sequence>
+      <Sequence from={PHONE_END + DEPLOY} durationInFrames={guard}>
+        <Cut line={"OAuth for agents.\nCloudflare Access for you."} dur={guard} stack><Guard s={vertical ? 1.25 : 1.75} /></Cut>
+      </Sequence>
     </AbsoluteFill>
   );
 };
