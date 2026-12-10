@@ -192,9 +192,15 @@ footer .meta{margin:8px 0}
 @media (prefers-reduced-motion:no-preference){button,.tabs a,fieldset label{transition:background-color .15s ease,border-color .15s ease,opacity .15s ease}button:active{transform:scale(.98)}}
 `;
 
-export function layout(lang: Lang, title: string, body: string, nonce: string, head = ""): string {
+/**
+ * `rootAttr` is the one seam of the static demo (`src/demo.ts`): it puts `data-pf-demo="1"` on the
+ * root element, which the demo's own client script requires before it does anything. `htmlResponse`
+ * below is the only way the Worker ever produces a page, and it never passes it, so no request to a
+ * real deployment can render demo mode (tests/demo.test.ts asserts this).
+ */
+export function layout(lang: Lang, title: string, body: string, nonce: string, head = "", rootAttr = ""): string {
   return `<!doctype html>
-<html lang="${lang}">
+<html lang="${lang}"${rootAttr}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">

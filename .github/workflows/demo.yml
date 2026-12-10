@@ -1,0 +1,64 @@
+name: Demo
+
+# Builds the static demo (English at /, German at /de/) and publishes it to GitHub Pages.
+# It only runs when something it is built from changed: the renderer and fixtures in src/, the build
+# script, the dependency versions, or this file. Everything else (README, docs, launch assets) does
+# not move a pixel of the demo, so it does not spend a run. `npm test` builds the demo on every pull
+# request already, so a broken build is caught before this workflow exists for a commit.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "scripts/build-demo*"
+      - ".github/workflows/demo.yml"
+      - "package.json"
+      - "package-lock.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time; a running one finishes rather than being cancelled half way.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # configure-pages reads the repository's Pages settings (GET /repos/{owner}/{repo}/pages) to
+      # report the site URL. Read is enough: `enablement` stays false, so this workflow never turns
+      # Pages on by itself - until the owner has, this job fails with "Get Pages site failed".
+      pages: read
+    steps:
+      # checkout and setup-node pinned to the same majors as .github/workflows/ci.yml.
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run demo
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: demo-dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write # publish the artifact
+      id-token: write # the OIDC token deploy-pages exchanges for its deployment
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

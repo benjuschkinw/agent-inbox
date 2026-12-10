@@ -127,10 +127,16 @@ self.addEventListener("notificationclick", (event) => {
 });
 `;
 
-/** Client script for the inbox page. No inline script: the page passes its settings via data attributes. */
-const pushScript = (js: ScriptMessages): string => `"use strict";
-(function () {
-  // The home-screen app has no reload gesture and iOS keeps it in memory, so a reopened app or a
+/**
+ * Client script for the inbox page, in three parts (composed by `pushScript` below). No inline
+ * script: the page passes its settings via data attributes.
+ *
+ * `reloadAndDraftPart` and `livePart` hold everything that reloads the page, keeps a draft, talks to
+ * the server or registers the service worker; `TABS_PART` is pure DOM. The static demo (src/demo.ts)
+ * builds its own push.js from `TABS_PART` alone, so that copy contains no fetch, no storage and no
+ * service worker at all rather than disabled ones (scripts/build-demo.test.mjs checks that).
+ */
+const reloadAndDraftPart = (js: ScriptMessages): string => `  // The home-screen app has no reload gesture and iOS keeps it in memory, so a reopened app or a
   // tapped notification would show a stale list. Reload then; a started answer survives it.
   // A fresh query makes it a real load: a URL that differs only in its #fragment would not fetch.
   const loadedAt = Date.now();
@@ -210,7 +216,10 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
     forgetShown(fields, own); // back on the page; the next reload stores it afresh
     try { writeDraft(fields); } catch (e) { /* nothing to clean up then */ }
   };
-  // Tabs: all four panels are in the page; a click on a tab link only switches them (no request).
+`;
+
+/** Tabs, keyboard navigation and #item-<id> deep links: DOM only, no request, no storage. */
+const TABS_PART = `  // Tabs: all four panels are in the page; a click on a tab link only switches them (no request).
   // The links keep working as plain navigation without this script, and for modified clicks.
   const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
   const tabLinks = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
@@ -273,7 +282,10 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
   { const now = currentTab(); if (now) showTab(now); } // tabindex for the roving focus (the links work without it)
   window.addEventListener("hashchange", revealHash);
   revealHash();
-  restoreDraft();
+`;
+
+/** Reload on change (server fingerprint), notification handover and the push subscription. */
+const livePart = (js: ScriptMessages): string => `  restoreDraft();
   // A refresh during a recording waits for its end (pf-busy from voice.js); the latest notification
   // wins over an earlier one and over a background refresh, which only fills an empty slot.
   let pending = null;
@@ -445,7 +457,15 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
   });
 
   current().then((sub) => render(!!sub), () => render(false));
-})();
+`;
+
+/**
+ * push.js as served. `parts.live = false` is the static demo's build (src/demo.ts): tabs and deep
+ * links only. The Worker never passes it, so every deployment serves the full script.
+ */
+export const pushScript = (js: ScriptMessages, parts: { live: boolean } = { live: true }): string => `"use strict";
+(function () {
+${parts.live ? reloadAndDraftPart(js) : ""}${TABS_PART}${parts.live ? livePart(js) : ""}})();
 `;
 
 
@@ -621,7 +641,7 @@ const voiceScript = (js: ScriptMessages): string => `"use strict";
  * "Clear selection" clears the radios of one question. Neither submits. The form renders at most as many
  * questions as the server accepts per submit, so selecting suggestions cannot exceed that limit.
  */
-const BULK_SCRIPT = `"use strict";
+export const BULK_SCRIPT = `"use strict";
 (function () {
   // One form per panel (open, later): a button acts on the questions of its own form only.
   for (const all of document.querySelectorAll("button.take-suggestions")) {

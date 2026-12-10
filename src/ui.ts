@@ -148,7 +148,7 @@ export function agentText(text: string): string {
   return `<div class="text">${parts.join("")}</div>`;
 }
 
-function renderOpenItem(m: Messages, item: Item, csrf: string, voice: boolean, now: number, snoozed: boolean): string {
+export function renderOpenItem(m: Messages, item: Item, csrf: string, voice: boolean, now: number, snoozed: boolean): string {
   const options = item.options ?? [];
   const optionHtml =
     options.length > 0
@@ -231,7 +231,7 @@ function lifecycleLine(m: Messages, item: Item, now: number, pickups: ReadonlyMa
  * An expired question carries its deadline as the moment it left the inbox, and the fallback the
  * agent announced, so the human can see what happened without it.
  */
-function renderHistoryItem(m: Messages, item: Item, now: number, pickups: ReadonlyMap<string, number>): string {
+export function renderHistoryItem(m: Messages, item: Item, now: number, pickups: ReadonlyMap<string, number>): string {
   const expired = isExpired(item, now);
   // For an expired question the only relevant time is its deadline, so it is labelled as such
   // instead of appearing as a bare timestamp like the answered and withdrawn ones.
@@ -500,8 +500,8 @@ function renderDashboard(
   m: Messages,
   inbox: Inbox,
   connections: { id: string; label: string; static?: boolean }[],
-  pickups: Map<string, number>,
-  unread: Map<string, number>,
+  pickups: ReadonlyMap<string, number>,
+  unread: ReadonlyMap<string, number>,
   now: number,
 ): string {
   const total = inbox.activeTotal;
@@ -517,6 +517,48 @@ function renderDashboard(
     return `<li${count === 0 ? ' class="idle"' : ""}><strong>${count}</strong><span class="name" title="${esc(label)}">${esc(label)}</span><span class="meta">${pickupText(m, picked, unread.get(connectionId) ?? 0, now)}</span></li>`;
   });
   return `<div class="dash">\n${kpi}${zero}\n${rows.length > 0 ? `<ul class="agents" title="${esc(m.pickupHint)}" aria-describedby="agents-hint">${rows.join("")}</ul>\n<p id="agents-hint" hidden>${esc(m.pickupHint)}</p>` : ""}\n</div>`;
+}
+
+/**
+ * Everything the inbox page renders from. `renderInbox` fills it from D1 and the request; the static
+ * GitHub Pages demo (src/demo.ts, not reachable from src/index.ts) fills it from fixtures.
+ */
+export interface InboxView {
+  m: Messages;
+  lang: Lang;
+  /** One instant for every list and card on the page. */
+  now: number;
+  inbox: Inbox;
+  jobs: Job[];
+  /** connectionId -> last check_answers, for the dashboard rows. */
+  pickups: ReadonlyMap<string, number>;
+  /** connectionId -> answers the agent has not read yet. */
+  unread: ReadonlyMap<string, number>;
+  /** The same, limited to the history items (their lifecycle line). */
+  historyPickups: ReadonlyMap<string, number>;
+  connections: { id: string; label: string; static?: boolean }[];
+  csrf: string;
+  /** Query string of the request: the selected tab and the small integer flash counters. */
+  params: URLSearchParams;
+  /** Voice button (Workers AI configured). */
+  voice: boolean;
+  /** VAPID public key, or null when push is not configured. */
+  vapidPublicKey: string | null;
+  /** The question a tapped notification points at (?focus=): shown first on "Offen". */
+  focused: Item | undefined;
+  email: string;
+  version: string;
+  /**
+   * Demo chrome instead of the account footer. ONLY the static demo passes it; `renderInbox` always
+   * passes null, and nothing in the request can change that (tests/demo.test.ts).
+   */
+  demo: DemoChrome | null;
+}
+
+/** The two things the static demo replaces in the footer, with no account and nothing to sign out of. */
+export interface DemoChrome {
+  /** Where "Deploy your own" points: the README quickstart. */
+  deployHref: string;
 }
 
 async function renderInbox(request: Request, env: Env, email: string, url: URL): Promise<Response> {
@@ -539,10 +581,39 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
     ...oauth.map((c) => ({ id: c.id, label: c.label })),
     ...[...staticLabels(env.STATIC_TOKEN_HASHES)].map((label) => ({ id: staticConnectionId(label), label, static: true })),
   ];
-  const { history } = inbox;
-  const historyPickups = await listPickupsFor(env.DB, history.map((i) => i.connectionId));
+  const historyPickups = await listPickupsFor(env.DB, inbox.history.map((i) => i.connectionId));
   const csrf = issueCsrf(request);
-  const tab = parseTab(url.searchParams.get("tab"));
+  // A tapped notification passes ?focus=<id>: that question is shown first on Offen even when it would fall beyond the limit.
+  const focusId = url.searchParams.get("focus");
+  const focus = isItemId(focusId) ? (await getItemsForHuman(env.DB, [focusId])).get(focusId) : undefined;
+  const vapid = parseVapid(env);
+  const { body, head } = renderInboxBody({
+    m,
+    lang,
+    now,
+    inbox,
+    jobs,
+    pickups,
+    unread,
+    historyPickups,
+    connections,
+    csrf: csrf.token,
+    params: url.searchParams,
+    voice: !!env.AI,
+    vapidPublicKey: vapid ? vapid.publicKey : null,
+    focused: focus && focus.status === "open" && focus.snoozedAt === null && !isExpired(focus, now) ? focus : undefined,
+    email,
+    version,
+    demo: null, // a deployment is never a demo; only src/demo.ts passes chrome here
+  });
+  return htmlResponse(lang, m.appName, body, { extraHeaders: csrfCookieHeaders(csrf.setCookie), pwa: true, head });
+}
+
+/** The inbox page: dashboard, tabs, all four panels and the footer. No I/O, so the demo can render it too. */
+export function renderInboxBody(view: InboxView): { body: string; head: string } {
+  const { m, lang, now, inbox, jobs, csrf, demo } = view;
+  const { history } = inbox;
+  const tab = parseTab(view.params.get("tab"));
   // The tab counts what needs him or runs without him; resting entries are not "running".
   const jobGroups = groupJobs(jobs, now);
   const counts: Record<Tab, number> = {
@@ -556,22 +627,18 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
       `<a href="/inbox?tab=${key}" role="tab" id="tab-${key}" aria-controls="panel-${key}" aria-selected="${key === tab}" data-tab="${key}">${esc(tabLabel(m, key))} (${counts[key]})</a>`,
   ).join("")}</div>`;
 
-  const vapid = parseVapid(env);
-  const pushBox = vapid
-    ? `<div id="push-controls" data-vapid="${esc(vapid.publicKey)}" data-csrf="${esc(csrf.token)}">
+  const pushBox =
+    view.vapidPublicKey !== null
+      ? `<div id="push-controls" data-vapid="${esc(view.vapidPublicKey)}" data-csrf="${esc(csrf)}">
 <button type="button" id="push-toggle" class="secondary" hidden>${esc(m.pushEnable)}</button>
 <p class="meta" id="push-status" role="status"></p>
 </div>`
-    : `<p class="meta">${esc(m.pushNotConfigured)}</p>`;
+      : `<p class="meta">${esc(m.pushNotConfigured)}</p>`;
   // push.js also refreshes the page (return to the app, tapped notification), so it loads without push too.
   const pushScript = '<script src="/inbox/push.js" defer></script>';
 
-  const voice = !!env.AI;
+  const { voice, focused } = view;
   let scripts = "";
-  // A tapped notification passes ?focus=<id>: that question is shown first on Offen even when it would fall beyond the limit.
-  const focusId = url.searchParams.get("focus");
-  const focus = isItemId(focusId) ? (await getItemsForHuman(env.DB, [focusId])).get(focusId) : undefined;
-  const focused = focus && focus.status === "open" && focus.snoozedAt === null && !isExpired(focus, now) ? focus : undefined;
   const renderQuestions = (key: "offen" | "spaeter"): string => {
     const all = key === "offen" ? inbox.active : inbox.snoozed;
     // Each form renders at most the number of questions the server accepts in one submit (single source: LIMITS.maxBulkItems).
@@ -582,9 +649,9 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
     // The shortcut hint belongs to a question list only: the other panels have no questions to navigate.
     return `<p class="kb-hint" aria-hidden="true">${m.kbHintHtml}</p>
 <form method="post" action="/inbox/answers">
-<input type="hidden" name="csrf" value="${esc(csrf.token)}">
+<input type="hidden" name="csrf" value="${esc(csrf)}">
 <input type="hidden" name="tab" value="${key}">
-${items.map((item) => renderOpenItem(m, item, csrf.token, voice, now, key === "spaeter")).join("\n")}
+${items.map((item) => renderOpenItem(m, item, csrf, voice, now, key === "spaeter")).join("\n")}
 ${hidden > 0 ? `<p class="notice">${esc(m.moreAfterSend(hidden))}</p>` : ""}
 <div class="sendbar">
 <button type="submit">${esc(m.sendAnswers)}</button>${hasSuggestion ? `\n<button type="button" class="secondary take-suggestions" hidden>${esc(m.takeSuggestions)}</button>` : ""}
@@ -594,11 +661,11 @@ ${hidden > 0 ? `<p class="notice">${esc(m.moreAfterSend(hidden))}</p>` : ""}
   const contents: Record<Tab, string> = {
     offen: renderQuestions("offen"),
     spaeter: renderQuestions("spaeter"),
-    laeuft: renderJobs(m, jobs, now, csrf.token),
+    laeuft: renderJobs(m, jobs, now, csrf),
     verlauf:
       history.length === 0
         ? `<p class="empty">${esc(m.emptyHistory)}</p>`
-        : history.map((item) => renderHistoryItem(m, item, now, historyPickups)).join("\n"),
+        : history.map((item) => renderHistoryItem(m, item, now, view.historyPickups)).join("\n"),
   };
   // All four panels are in the page: push.js switches them without a request; without JS the links still navigate.
   const panels = TAB_KEYS.map(
@@ -609,17 +676,26 @@ ${hidden > 0 ? `<p class="notice">${esc(m.moreAfterSend(hidden))}</p>` : ""}
     if (voice) scripts += '\n<script src="/inbox/voice.js" defer></script>';
   }
 
-  const body = `<h1>${esc(m.appName)}</h1>
-${renderDashboard(m, inbox, connections, pickups, unread, now)}
-${nav}
-${renderFlash(m, url.searchParams)}
-${panels}
-<footer>
+  // The demo says once, quietly, that nothing leaves the browser, and its footer has no account to
+  // show and nothing to sign out of: it points at the quickstart instead.
+  const banner = demo ? `\n<p class="meta">${m.demoBannerHtml}</p>` : "";
+  const footer = demo
+    ? `<footer>
+${pushScript}
+<p class="meta">Demo · <a href="${esc(demo.deployHref)}">${esc(m.demoDeployOwn)} →</a></p>
+</footer>`
+    : `<footer>
 ${pushBox}
 ${pushScript}
-<p class="meta">${esc(m.signedInAs)} ${esc(email)} · <a href="/inbox?tab=${tab}" data-pf-refresh>${esc(m.refresh)}</a> · <a href="/inbox/connections">${esc(m.connections)}</a></p>
-</footer>${scripts}`;
-  return htmlResponse(lang, m.appName, body, { extraHeaders: csrfCookieHeaders(csrf.setCookie), pwa: true, head: `${pwaHead(m, lang)}<meta name="pf-version" content="${esc(version)}">\n` });
+<p class="meta">${esc(m.signedInAs)} ${esc(view.email)} · <a href="/inbox?tab=${tab}" data-pf-refresh>${esc(m.refresh)}</a> · <a href="/inbox/connections">${esc(m.connections)}</a></p>
+</footer>`;
+  const body = `<h1>${esc(m.appName)}</h1>${banner}
+${renderDashboard(m, inbox, view.connections, view.pickups, view.unread, now)}
+${nav}
+${renderFlash(m, view.params)}
+${panels}
+${footer}${scripts}`;
+  return { body, head: `${pwaHead(m, lang)}<meta name="pf-version" content="${esc(view.version)}">\n` };
 }
 
 const ITEM_FIELD = /^(choice|text|later|back)-([0-9a-f-]{36})$/;

@@ -13,6 +13,14 @@ https://github.com/user-attachments/assets/8d8d4a9a-868c-412c-8597-8ef15ccc9908
 **Works with** Claude Code · Codex · ChatGPT (including scheduled tasks and Dots) · any MCP client that supports remote
 servers with OAuth, or a static token.
 
+### [Try the demo →](https://benjuschkinw.github.io/agent-inbox/)
+
+The real inbox with sample questions, in your browser — no account, no Cloudflare, nothing to install
+([auf Deutsch](https://benjuschkinw.github.io/agent-inbox/de/)). It is a static page built from the same renderer as
+the app (`npm run demo`): answering, parking and removing happen in the page itself, nothing is sent anywhere, nothing
+is stored, and a reload brings the sample data back. Push notifications and voice input need your own deployment, so
+the demo does not show them.
+
 [Quickstart](#quickstart) · [How it works](#how-it-works) · [Connecting agents](#connecting-agents) · [Security](SECURITY.md)
 
 ### Why
@@ -147,7 +155,13 @@ npx wrangler dev --port 8799 -c wrangler.example.jsonc   # set PUBLIC_ORIGIN=htt
 npm run typecheck
 npm test                    # vitest + Workers runtime (Miniflare) and the setup script tests; no auth bypass in src/
 npm run deploy:dry -- -c wrangler.example.jsonc         # wrangler deploy --dry-run
+npm run demo                # builds the static demo into demo-dist/ (gitignored); open demo-dist/index.html
 ```
+
+The demo is rendered by `src/ui.ts` with the fixtures in `src/demo-fixtures.ts`, so it cannot drift from the app.
+`.github/workflows/demo.yml` publishes it to GitHub Pages on every push to `main` that touches `src/`, the build
+script or the dependencies. Nothing in `src/index.ts` imports the demo modules, and no request to a deployed Worker
+can render demo mode (`tests/demo.test.ts`).
 
 On a clean clone there is no `wrangler.jsonc`, so pass `-c wrangler.example.jsonc` (placeholder ids, fine locally);
 once `npm run setup` has written your own `wrangler.jsonc`, drop the flag. Tests pick the template automatically.
