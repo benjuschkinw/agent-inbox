@@ -313,7 +313,7 @@ describe("urgent, tag and structured context", () => {
 
   it("an ask without the new fields keeps its old fingerprint; any new field makes a different item", async () => {
     const base = { question: "Q", context: "C", options: ["a", "b"], recommendation: "a" };
-    const none = { urgent: false, tag: null, why: null, recommendationReason: null };
+    const none = { urgent: false, tag: null, why: null, recommendationReason: null, deadlineAt: null, ifNoAnswer: null };
     expect(await fingerprint({ ...base, ...none })).toBe(await sha256Hex(JSON.stringify(["Q", "C", ["a", "b"], "a"])));
 
     const a = await agent();
@@ -418,8 +418,8 @@ describe("dashboard header", () => {
 
     let head = headerOf((await inboxPage()).html);
     expect(head).toMatch(/<span class="num">\d+<\/span><span class="kpi-l">Offen<\/span>/);
-    expect(head).toContain(`<strong>2</strong> ${a.label}<span class="meta">hat noch nie nach Antworten gesehen</span>`);
-    expect(head).toContain(`<strong>1</strong> ${b.label}<span class="meta">hat noch nie nach Antworten gesehen</span>`);
+    expect(head).toContain(`<strong>2</strong><span class="name" title="${a.label}">${a.label}</span><span class="meta">hat noch nie nach Antworten gesehen</span>`);
+    expect(head).toContain(`<strong>1</strong><span class="name" title="${b.label}">${b.label}</span><span class="meta">hat noch nie nach Antworten gesehen</span>`);
 
     expect((await tool(a.token, "check_answers", {}, a.env)).isError).toBe(false);
     const row = await env.DB.prepare("SELECT label, last_check_at FROM connection_pickups WHERE connection_id = ?1")
@@ -429,8 +429,8 @@ describe("dashboard header", () => {
     expect(Math.abs(row!.last_check_at - Date.now())).toBeLessThan(60_000);
 
     head = headerOf((await inboxPage()).html);
-    expect(head).toMatch(new RegExp(`<strong>2</strong> ${a.label}<span class="meta">sah zuletzt vor (wenigen Sekunden|\\d+ Min\\.) nach Antworten</span>`));
-    expect(head).toContain(`<strong>1</strong> ${b.label}<span class="meta">hat noch nie nach Antworten gesehen</span>`); // b never checked
+    expect(head).toMatch(new RegExp(`<strong>2</strong><span class="name" title="${a.label}">${a.label}</span><span class="meta">sah zuletzt vor (wenigen Sekunden|\\d+ Min\\.) nach Antworten</span>`));
+    expect(head).toContain(`<strong>1</strong><span class="name" title="${b.label}">${b.label}</span><span class="meta">hat noch nie nach Antworten gesehen</span>`); // b never checked
 
     // Upsert: still one row per connection, and a later call moves the time.
     await env.DB.prepare("UPDATE connection_pickups SET last_check_at = ?2 WHERE connection_id = ?1").bind(`static-${a.label}`, Date.now() - 3 * 3_600_000).run();
@@ -471,7 +471,7 @@ describe("dashboard header", () => {
     // Once it has picked up answers (or asks), it is a real agent and shows up again.
     await tool(quiet.token, "check_answers", {}, staticEnv(quiet));
     const after = headerOf(await (await call("/inbox", { headers: await ownerHeaders() }, staticEnv(quiet))).text());
-    expect(after).toContain(`<li class="idle"><strong>0</strong> ${quiet.label}<span class="meta">sah zuletzt`);
+    expect(after).toContain(`<li class="idle"><strong>0</strong><span class="name" title="${quiet.label}">${quiet.label}</span><span class="meta">sah zuletzt`);
   });
 
   it("keeps one pickup row per connection however often it checks", async () => {
@@ -520,7 +520,7 @@ describe("bounded lists", () => {
     expect(html.match(/<article class="item/g)).toHaveLength(LIMITS.maxBulkItems);
     expect(html).toContain(`Weitere ${total - LIMITS.maxBulkItems} Fragen nach dem Senden.`);
     // Per-agent header counts are the true ones, not those of the rendered slice.
-    expect(html).toContain("<strong>55</strong> many-active");
+    expect(html).toContain('<strong>55</strong><span class="name" title="many-active">many-active</span>');
     await env.DB.prepare("DELETE FROM items WHERE connection_id = 'many-active'").run();
   });
 
@@ -679,13 +679,13 @@ describe("dashboard version (snappy refresh)", () => {
     expect(await versionOf(a.env)).not.toBe(v5);
   });
 
-  it("moves when a job crosses the overdue or stale threshold with no new report", async () => {
+  it("moves when a job crosses the overdue or resting threshold with no new report", async () => {
     const a = await agent();
     await tool(a.token, "report_status", { job: "quiet", title: "Quiet", state: "running" }, a.env);
     const now = Date.now();
     const at = (t: number) => dashboardVersion(env as never, t);
     expect(await at(now + 60_000)).toBe(await at(now + 120_000)); // time alone changes nothing
-    expect(await at(now + 60_000)).not.toBe(await at(now + 3 * 24 * 3_600_000)); // stale flag appears
+    expect(await at(now + 60_000)).not.toBe(await at(now + 3 * 24 * 3_600_000)); // starts resting (silent for 24 h)
     await tool(a.token, "report_status", { job: "due", title: "Due", state: "waiting", next_run_at: new Date(now + 1000).toISOString() }, a.env);
     expect(await at(now + 60_000)).not.toBe(await at(now + 2 * 3_600_000)); // overdue flag appears
   });
@@ -719,14 +719,14 @@ describe("unread answers per agent", () => {
     const id2 = await ask(a);
     await postBulk({ [`text-${id}`]: "ja", [`text-${id2}`]: "nein" });
     let head = headerOf(await page(a));
-    expect(head).toContain(`${a.label}<span class="meta"><span class="unread">2 Antworten noch nicht gelesen</span> &middot; hat noch nie nachgesehen</span>`);
+    expect(head).toContain(`${a.label}</span><span class="meta"><span class="unread">2 Antworten noch nicht gelesen</span> &middot; hat noch nie nachgesehen</span>`);
     expect(head).toContain('id="agents-hint" hidden>Agenten holen Antworten nur ab, wenn sie selbst nachsehen');
     expect(head).toContain('aria-describedby="agents-hint"');
     const v1 = await dashboardVersion(env as never);
 
     await tool(a.token, "check_answers", {}, a.env);
     head = headerOf(await page(a));
-    expect(head).toMatch(new RegExp(`${a.label}<span class="meta">sah zuletzt vor (wenigen Sekunden|\\d+ Min\\.) nach Antworten</span>`));
+    expect(head).toMatch(new RegExp(`${a.label}</span><span class="meta">sah zuletzt vor (wenigen Sekunden|\\d+ Min\\.) nach Antworten</span>`));
     expect(await dashboardVersion(env as never)).not.toBe(v1); // reading changes the row, so the open page refreshes
 
     // Answered after the last check: unread again, now with the time of the last look.
@@ -793,7 +793,8 @@ describe("all tab panels in one page", () => {
     const { html } = await inboxPage();
     expect(panelOf(html, "offen")).toContain("Gerade wartet keine Frage auf dich.");
     expect(panelOf(html, "spaeter")).toContain("Nichts auf Später.");
-    expect(panelOf(html, "laeuft")).toContain("Gerade meldet kein Agent laufende Arbeit.");
+    expect(panelOf(html, "laeuft")).toContain("Gerade braucht dich kein Job.");
+    expect(panelOf(html, "laeuft")).toContain("Es meldet auch kein Agent laufende Arbeit");
     expect(panelOf(html, "verlauf")).toContain("Noch nichts beantwortet.");
     expect(html).not.toContain("bulk.js");
   });

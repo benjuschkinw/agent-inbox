@@ -12,6 +12,10 @@ export const LIMITS = {
   recommendationReason: 500,
   result: 2000,
   answer: 4000,
+  /** One sentence: what the agent does when the deadline passes without an answer. */
+  ifNoAnswer: 200,
+  /** How far ahead a deadline may lie. Beyond that it is no deadline but a reminder nobody keeps. */
+  deadlineMaxAheadMs: 60 * 24 * 60 * 60 * 1000,
   /** Open + answered (not yet done) items per connection. */
   maxActivePerConnection: 50,
   /** New items one connection may create per rolling window (withdrawn/done rows count). */
@@ -33,13 +37,17 @@ export const LIMITS = {
   jobTitle: 500,
   jobSchedule: 100,
   jobNote: 500,
+  /** One sentence: what the human must do himself ("Needs you" on the Running tab). */
+  jobAction: 200,
+  /** Where to do it; allow-listed schemes only (see checkJobUrl). */
+  jobUrl: 500,
   /** Distinct jobs one connection may track. */
   maxJobsPerConnection: 30,
   /** report_status calls one connection may make per hour bucket (updates count, not only new jobs). */
   reportBudget: 600,
   reportBudgetWindowMs: 60 * 60 * 1000,
-  /** Jobs without a report for this long are purged. */
-  jobRetentionMs: 30 * 24 * 60 * 60 * 1000,
+  /** Jobs without a report for this long are purged (7 days). */
+  jobRetentionMs: 7 * 24 * 60 * 60 * 1000,
 } as const;
 
 export const JOB_STATES = ["running", "ok", "failed", "waiting", "paused"] as const;
@@ -81,6 +89,9 @@ export interface AskInput {
   tag: string | null;
   why: string | null;
   recommendationReason: string | null;
+  /** Epoch ms, in the future and at most LIMITS.deadlineMaxAheadMs ahead; null = no time limit. */
+  deadlineAt: number | null;
+  ifNoAnswer: string | null;
 }
 
 function optionalText(args: Record<string, unknown>, key: string, max: number): Checked<string | null> {
@@ -88,9 +99,21 @@ function optionalText(args: Record<string, unknown>, key: string, max: number): 
   return checkText(key, args[key], max, true);
 }
 
-export function validateAsk(args: unknown): Checked<AskInput> {
+/** `now` is injectable so a deadline is judged against one instant (and tests can fix it). */
+export function validateAsk(args: unknown, now = Date.now()): Checked<AskInput> {
   if (!isPlainObject(args)) return fail("arguments must be an object");
-  const unknown = rejectUnknownKeys(args, ["question", "context", "options", "recommendation", "urgent", "tag", "why", "recommendation_reason"]);
+  const unknown = rejectUnknownKeys(args, [
+    "question",
+    "context",
+    "options",
+    "recommendation",
+    "urgent",
+    "tag",
+    "why",
+    "recommendation_reason",
+    "deadline",
+    "if_no_answer",
+  ]);
   if (unknown) return fail(unknown);
 
   const question = checkText("question", args.question, LIMITS.question, true);
@@ -126,6 +149,24 @@ export function validateAsk(args: unknown): Checked<AskInput> {
   if (!reason.ok) return reason;
   if (reason.value !== null && recommendation.value === null) return fail("recommendation_reason requires a recommendation");
 
+  let deadlineAt: number | null = null;
+  if (args.deadline !== undefined && args.deadline !== null) {
+    if (typeof args.deadline !== "string") return fail("deadline must be an ISO 8601 string");
+    deadlineAt = parseIsoDateTime(args.deadline.trim());
+    if (deadlineAt === null) {
+      return fail("deadline must be an ISO 8601 date-time with offset or Z, e.g. 2026-12-11T14:00:00+01:00");
+    }
+    if (deadlineAt <= now) return fail("deadline must be in the future");
+    if (deadlineAt > now + LIMITS.deadlineMaxAheadMs) {
+      return fail(`deadline must be at most ${LIMITS.deadlineMaxAheadMs / (24 * 60 * 60 * 1000)} days ahead`);
+    }
+  }
+  const ifNoAnswer = optionalText(args, "if_no_answer", LIMITS.ifNoAnswer);
+  if (!ifNoAnswer.ok) return ifNoAnswer;
+  // Without a deadline there is no moment the fallback would apply, so the UI could not say when
+  // "Without an answer" takes effect; the agent is told to send both or neither.
+  if (ifNoAnswer.value !== null && deadlineAt === null) return fail("if_no_answer requires a deadline");
+
   return {
     ok: true,
     value: {
@@ -137,6 +178,8 @@ export function validateAsk(args: unknown): Checked<AskInput> {
       tag: tag.value,
       why: why.value,
       recommendationReason: reason.value,
+      deadlineAt,
+      ifNoAnswer: ifNoAnswer.value,
     },
   };
 }
@@ -170,6 +213,8 @@ export interface ReportInput {
   schedule: string | null;
   note: string | null;
   nextRunAt: number | null;
+  action: string | null;
+  url: string | null;
 }
 
 const JOB_KEY = /^[A-Za-z0-9._-]{1,64}$/;
@@ -200,9 +245,54 @@ function checkJobKey(value: unknown): Checked<string> {
   return typeof value === "string" && JOB_KEY.test(value) ? { ok: true, value } : fail("job must be 1-64 characters of A-Z a-z 0-9 . _ -");
 }
 
+/**
+ * Characters a URL may consist of (RFC 3986 reserved + unreserved). No space, no double quote, no
+ * angle brackets, no backslash, no backtick, nothing non-ASCII: the value is rendered into an href,
+ * so anything that could be mistaken for markup or for another scheme is refused outright, not
+ * escaped away. The apostrophe stays (a legal sub-delimiter) and is escaped at render time like `&`.
+ */
+const URL_CHARS = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/;
+/** Codex deep link to one thread; Codex session ids are thread ids. */
+const CODEX_THREAD = /^codex:\/\/threads\/[0-9a-f-]{36}$/;
+/** Claude deep links: the local app (claude://code/...) or the web app (claude://claude.ai/...). */
+const CLAUDE_LINK = /^claude:\/\/(code|claude\.ai)\/.*$/;
+const URL_HELP =
+  "url must be an https:// URL, codex://threads/<36-char thread id>, or claude://code/... or claude://claude.ai/...";
+
+/**
+ * Strict allow-list for the "where do I do this" link of a job; anything not listed is rejected.
+ * Like the other texts the value is trimmed first, so surrounding whitespace is no reason to refuse.
+ */
+function checkJobUrl(value: unknown): Checked<string> {
+  const text = checkText("url", value, LIMITS.jobUrl, true);
+  if (!text.ok) return text;
+  const url = text.value;
+  if (!URL_CHARS.test(url)) return fail("url contains characters that are not allowed in a URL");
+  if (CODEX_THREAD.test(url) || CLAUDE_LINK.test(url)) return { ok: true, value: url };
+  if (url.startsWith("https://")) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return fail("url is not a valid URL");
+    }
+    // A string starting with "https://" always parses as https, but credentials, an empty host or a
+    // host the parser reads differently than it is written must not pass: "https:///evil" and
+    // "https://%65xample.com" are read as another host than they appear to name.
+    if (parsed.protocol !== "https:") return fail(URL_HELP);
+    if (parsed.username !== "" || parsed.password !== "") return fail("url must not contain credentials");
+    if (parsed.hostname === "") return fail("url must have a host");
+    if (!url.slice("https://".length).toLowerCase().startsWith(parsed.hostname.toLowerCase())) {
+      return fail("url must name its host directly after https://");
+    }
+    return { ok: true, value: url };
+  }
+  return fail(URL_HELP);
+}
+
 export function validateReportStatus(args: unknown): Checked<ReportInput> {
   if (!isPlainObject(args)) return fail("arguments must be an object");
-  const unknown = rejectUnknownKeys(args, ["job", "title", "state", "schedule", "note", "next_run_at"]);
+  const unknown = rejectUnknownKeys(args, ["job", "title", "state", "schedule", "note", "next_run_at", "action", "url"]);
   if (unknown) return fail(unknown);
   const job = checkJobKey(args.job);
   if (!job.ok) return job;
@@ -229,7 +319,15 @@ export function validateReportStatus(args: unknown): Checked<ReportInput> {
     nextRunAt = parseIsoDateTime(args.next_run_at.trim());
     if (nextRunAt === null) return fail("next_run_at must be an ISO 8601 date-time with offset, e.g. 2026-12-09T07:00:00+01:00");
   }
-  return { ok: true, value: { job: job.value, title: title.value, state: args.state as JobState, schedule, note, nextRunAt } };
+  const action = optionalText(args, "action", LIMITS.jobAction);
+  if (!action.ok) return action;
+  let url: string | null = null;
+  if (args.url !== undefined && args.url !== null) {
+    const u = checkJobUrl(args.url);
+    if (!u.ok) return u;
+    url = u.value;
+  }
+  return { ok: true, value: { job: job.value, title: title.value, state: args.state as JobState, schedule, note, nextRunAt, action: action.value, url } };
 }
 
 export function validateClearStatus(args: unknown): Checked<{ job: string }> {

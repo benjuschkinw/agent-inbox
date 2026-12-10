@@ -1,8 +1,11 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createExecutionContext, createScheduledController, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import worker from "../src/index";
 import { BRAND_COLORS } from "../src/brand-icons";
 import { parseVapid } from "../src/config";
 import { MAX_SUBSCRIPTIONS, encryptPayload, isAllowedPushEndpoint, vapidAuthorization } from "../src/push";
+import type { Env as AppEnv } from "../src/env";
 import { base64urlDecode, base64urlEncode } from "../src/util";
 import {
   ORIGIN,
@@ -530,5 +533,77 @@ describe("push on ask", () => {
     await ask("ssrf");
     expect(pushRequests.length).toBe(0);
     expect(await count()).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------- daily reminder (cron)
+
+describe("daily reminder push", () => {
+  /** 08:00 Europe/Berlin: 07:00 UTC in winter (CET), 06:00 UTC in summer (CEST). */
+  const WINTER_8 = Date.UTC(2026, 11, 11, 7, 0, 0);
+  const SUMMER_8 = Date.UTC(2026, 6, 11, 6, 0, 0);
+  /** 08:00 Berlin before any item of this file exists, so nothing has waited yet. */
+  const EARLY_8 = Date.UTC(2026, 0, 8, 7, 0, 0);
+
+  async function waiting(question: string, createdAt: number): Promise<void> {
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO items (id, connection_id, label, question, context, fingerprint, status, created_at)
+       VALUES (?1, 'static-reminder', 'reminder', ?2, 'c', ?1, 'open', ?3)`,
+    )
+      .bind(id, question, createdAt)
+      .run();
+  }
+
+  async function runCron(cron: string, scheduledTime: number): Promise<void> {
+    const ctx = createExecutionContext();
+    await worker.scheduled!(createScheduledController({ cron, scheduledTime }), { ...env, ...vapidEnv } as unknown as AppEnv, ctx);
+    await waitOnExecutionContext(ctx);
+  }
+
+  it("sends one push at 08:00 Berlin in winter and in summer, and never an hour off", async () => {
+    const ua = await subscribeDirect(`${FCM}reminder`);
+    await waiting("GEHEIM Winterfrage", WINTER_8 - 30 * 3_600_000);
+    await waiting("GEHEIM Sommerfrage", SUMMER_8 - 30 * 3_600_000);
+
+    await runCron("0 7 * * *", WINTER_8);
+    expect(pushRequests.length).toBe(1);
+    const plain = JSON.parse(await decryptBody(pushRequests[0]!.init.body as Uint8Array, ua));
+    expect(plain.url).toBe("/inbox");
+    expect(plain.title).toMatch(/^\d+ Fragen warten auf dich$/);
+    expect(plain.body).toMatch(/^Älteste seit (\w{2}\.|\d{2}\.\d{2}\.) · Tippen zum Antworten\.$/);
+    expect(JSON.stringify(plain)).not.toMatch(/GEHEIM/);
+
+    // The other cron of the same winter day runs at 06:00 UTC, which is 07:00 in Berlin: no second push.
+    await runCron("0 6 * * *", WINTER_8 - 3_600_000);
+    expect(pushRequests.length).toBe(1);
+    // Summer: 06:00 UTC is the one that is 08:00 in Berlin, 07:00 UTC is already 09:00.
+    await runCron("0 7 * * *", SUMMER_8 + 3_600_000);
+    expect(pushRequests.length).toBe(1);
+    await runCron("0 6 * * *", SUMMER_8);
+    expect(pushRequests.length).toBe(2);
+  });
+
+  it("sends only once per Berlin day even if the same cron is delivered twice", async () => {
+    // A week after the day the test above already claimed, still winter (08:00 Berlin = 07:00 UTC).
+    const day = WINTER_8 + 7 * 24 * 3_600_000;
+    await subscribeDirect(`${FCM}twice`);
+    await waiting("wartet", day - 30 * 3_600_000);
+    await runCron("0 7 * * *", day);
+    expect(pushRequests.length).toBe(1);
+    await runCron("0 7 * * *", day + 1000);
+    expect(pushRequests.length).toBe(1);
+    // The next Berlin day is a new claim.
+    await runCron("0 7 * * *", day + 24 * 3_600_000);
+    expect(pushRequests.length).toBe(2);
+  });
+
+  it("stays silent when nothing has waited long enough, and the retention cron never pushes", async () => {
+    await subscribeDirect(`${FCM}quiet`);
+    await waiting("neu", EARLY_8 - 3_600_000);
+    await runCron("0 7 * * *", EARLY_8);
+    expect(pushRequests.length).toBe(0);
+    await runCron("17 3 * * *", WINTER_8);
+    expect(pushRequests.length).toBe(0);
   });
 });

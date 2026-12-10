@@ -1,5 +1,6 @@
 import { LIMITS, type AskInput, type JobState, type ReportInput } from "./validate";
 import { sha256Hex } from "./util";
+import { OVERDUE_AFTER_MS, PAUSED_REST_AFTER_MS, SILENT_REST_AFTER_MS, restingSql } from "./version";
 
 export type Status = "open" | "answered" | "done" | "withdrawn";
 
@@ -24,6 +25,10 @@ export interface Item {
   tag: string | null;
   why: string | null;
   recommendationReason: string | null;
+  /** Agent-set time limit (epoch ms). Once it has passed, an open item counts as expired (see isExpired). */
+  deadlineAt: number | null;
+  /** What the agent does without an answer by the deadline. Only set together with deadlineAt. */
+  ifNoAnswer: string | null;
 }
 
 interface Row {
@@ -46,10 +51,30 @@ interface Row {
   tag: string | null;
   why: string | null;
   recommendation_reason: string | null;
+  deadline_at: number | null;
+  if_no_answer: string | null;
 }
 
 const COLUMNS =
-  "id, connection_id, label, question, context, options_json, recommendation, status, answer, result, created_at, answered_at, done_at, withdrawn_at, snoozed_at, urgent, tag, why, recommendation_reason";
+  "id, connection_id, label, question, context, options_json, recommendation, status, answer, result, created_at, answered_at, done_at, withdrawn_at, snoozed_at, urgent, tag, why, recommendation_reason, deadline_at, if_no_answer";
+
+/**
+ * A question expires when its deadline passes while it is still open: no row is written, the state
+ * is derived from the clock. An expired question leaves the human's open lists (he can no longer
+ * answer it) and shows up in the history; for the agent it is still its own open item, which it can
+ * withdraw after applying the fallback it announced in if_no_answer.
+ */
+export function isExpired(item: Item, now: number): boolean {
+  return item.status === "open" && item.deadlineAt !== null && item.deadlineAt <= now;
+}
+
+/**
+ * The same predicate in SQL, for a given bound parameter ("?1"). Negating it is not a `NOT`:
+ * `NOT (deadline_at <= ?1)` is NULL for a row without a deadline and would drop it, so the
+ * positive and the negative form are spelled out separately.
+ */
+const expiredSql = (now: string) => `status = 'open' AND deadline_at IS NOT NULL AND deadline_at <= ${now}`;
+const notExpiredSql = (now: string) => `(deadline_at IS NULL OR deadline_at > ${now})`;
 
 function toItem(row: Row): Item {
   return {
@@ -72,6 +97,8 @@ function toItem(row: Row): Item {
     tag: row.tag,
     why: row.why,
     recommendationReason: row.recommendation_reason,
+    deadlineAt: row.deadline_at,
+    ifNoAnswer: row.if_no_answer,
   };
 }
 
@@ -79,6 +106,8 @@ function toItem(row: Row): Item {
  * Canonical content hash used for idempotency. A JSON array encoding is unambiguous: no field can bleed into another.
  * The newer fields are appended only when at least one is set, so an ask without them keeps the fingerprint it
  * always had (identical re-asks of items created before this field set still deduplicate).
+ * deadline and if_no_answer are deliberately NOT part of it: the same question with a new deadline is the same
+ * decision, so a re-ask returns the queued item (with its stored deadline) instead of asking the human twice.
  */
 export async function fingerprint(input: AskInput): Promise<string> {
   const base = [input.question, input.context, input.options, input.recommendation];
@@ -112,8 +141,8 @@ export async function createItem(db: D1Database, conn: ConnectionRef, input: Ask
   const result = await db
     .prepare(
       `INSERT INTO items (id, connection_id, label, question, context, options_json, recommendation, fingerprint, status, created_at,
-                          urgent, tag, why, recommendation_reason)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open', ?9, ?13, ?14, ?15, ?16
+                          urgent, tag, why, recommendation_reason, deadline_at, if_no_answer)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open', ?9, ?13, ?14, ?15, ?16, ?17, ?18
        WHERE (SELECT COUNT(*) FROM items WHERE connection_id = ?2 AND status IN ('open', 'answered')) < ?10
          AND (SELECT COUNT(*) FROM items WHERE connection_id = ?2 AND created_at > ?11) < ?12
        ON CONFLICT DO NOTHING`,
@@ -135,6 +164,8 @@ export async function createItem(db: D1Database, conn: ConnectionRef, input: Ask
       input.tag,
       input.why,
       input.recommendationReason,
+      input.deadlineAt,
+      input.ifNoAnswer,
     )
     .run();
   if (result.meta.changes > 0) {
@@ -160,7 +191,16 @@ export async function getItem(db: D1Database, connectionId: string, id: string):
   return row ? toItem(row) : null;
 }
 
-export async function listForConnection(db: D1Database, connectionId: string): Promise<{ answered: Item[]; open: Item[] }> {
+/**
+ * Agent side (check_answers): its answers, its still-open questions and, separately, the ones whose
+ * deadline has passed. Expired questions are listed on their own because the agent must act on them
+ * itself (apply its fallback, then withdraw); the human cannot answer them any more.
+ */
+export async function listForConnection(
+  db: D1Database,
+  connectionId: string,
+  now = Date.now(),
+): Promise<{ answered: Item[]; open: Item[]; expired: Item[] }> {
   const [answered, open] = await Promise.all([
     db
       .prepare(`SELECT ${COLUMNS} FROM items WHERE connection_id = ?1 AND status = 'answered' ORDER BY answered_at ASC, id ASC LIMIT 100`)
@@ -171,20 +211,37 @@ export async function listForConnection(db: D1Database, connectionId: string): P
       .bind(connectionId)
       .all<Row>(),
   ]);
-  return { answered: answered.results.map(toItem), open: open.results.map(toItem) };
+  const items = open.results.map(toItem);
+  return {
+    answered: answered.results.map(toItem),
+    open: items.filter((item) => !isExpired(item, now)),
+    expired: items.filter((item) => isExpired(item, now)),
+  };
 }
 
-export type Transition = { ok: true; item: Item; alreadyApplied?: boolean } | { ok: false; reason: "not_found" | "wrong_state"; status?: Status };
+export type Transition =
+  | { ok: true; item: Item; alreadyApplied?: boolean }
+  | { ok: false; reason: "not_found" | "wrong_state"; status?: Status; item?: Item };
 
-/** open -> answered (human side). Conditional UPDATE: succeeds for exactly one writer, never overwrites. */
-export async function answerItem(db: D1Database, id: string, answer: string, now = Date.now()): Promise<{ ok: true } | { ok: false; status: Status | null }> {
+/**
+ * open -> answered (human side). Conditional UPDATE: succeeds for exactly one writer, never
+ * overwrites, and never answers a question whose deadline has passed (the page may have been
+ * rendered before it expired).
+ */
+export async function answerItem(
+  db: D1Database,
+  id: string,
+  answer: string,
+  now = Date.now(),
+): Promise<{ ok: true } | { ok: false; status: Status | null; expired: boolean }> {
   const result = await db
-    .prepare(`UPDATE items SET status = 'answered', answer = ?2, answered_at = ?3 WHERE id = ?1 AND status = 'open'`)
+    .prepare(`UPDATE items SET status = 'answered', answer = ?2, answered_at = ?3 WHERE id = ?1 AND status = 'open' AND ${notExpiredSql("?3")}`)
     .bind(id, answer, now)
     .run();
   if (result.meta.changes > 0) return { ok: true };
-  const current = await db.prepare(`SELECT status FROM items WHERE id = ?1`).bind(id).first<{ status: Status }>();
-  return { ok: false, status: current?.status ?? null };
+  const current = await db.prepare(`SELECT ${COLUMNS} FROM items WHERE id = ?1`).bind(id).first<Row>();
+  const item = current ? toItem(current) : null;
+  return { ok: false, status: item?.status ?? null, expired: item !== null && isExpired(item, now) };
 }
 
 /** answered -> done (agent side, own items only). Idempotent for an identical repeated call. */
@@ -197,10 +254,41 @@ export async function markDone(db: D1Database, connectionId: string, id: string,
   if (!item) return { ok: false, reason: "not_found" };
   if (result.meta.changes > 0) return { ok: true, item };
   if (item.status === "done" && item.result === resultText) return { ok: true, item, alreadyApplied: true };
-  return { ok: false, reason: "wrong_state", status: item.status };
+  return { ok: false, reason: "wrong_state", status: item.status, item };
 }
 
-/** open -> withdrawn (agent side, own items only). Idempotent for an already withdrawn item. */
+/**
+ * expired -> withdrawn, keeping the agent's note (agent side, own items only). An expired question
+ * was never answered, so it cannot become 'done' (the table's CHECK constraints tie 'done' to an
+ * answer). mark_done on it therefore closes it like a withdraw and stores what the agent did
+ * instead; the human sees that note in the history. Idempotent for an identical repeated call.
+ */
+export async function closeExpiredWithResult(
+  db: D1Database,
+  connectionId: string,
+  id: string,
+  resultText: string,
+  now = Date.now(),
+): Promise<Transition> {
+  const result = await db
+    .prepare(
+      `UPDATE items SET status = 'withdrawn', withdrawn_at = ?4, result = ?3
+       WHERE id = ?1 AND connection_id = ?2 AND ${expiredSql("?4")}`,
+    )
+    .bind(id, connectionId, resultText, now)
+    .run();
+  const item = await getItem(db, connectionId, id);
+  if (!item) return { ok: false, reason: "not_found" };
+  if (result.meta.changes > 0) return { ok: true, item };
+  if (item.status === "withdrawn" && item.result === resultText) return { ok: true, item, alreadyApplied: true };
+  return { ok: false, reason: "wrong_state", status: item.status, item };
+}
+
+/**
+ * open -> withdrawn (agent side, own items only). Idempotent for an already withdrawn item.
+ * An expired question is still open, so withdrawing it keeps working: that is how an agent
+ * closes a question whose deadline it let pass.
+ */
 export async function withdrawItem(db: D1Database, connectionId: string, id: string, now = Date.now()): Promise<Transition> {
   const result = await db
     .prepare(`UPDATE items SET status = 'withdrawn', withdrawn_at = ?3 WHERE id = ?1 AND connection_id = ?2 AND status = 'open'`)
@@ -210,7 +298,7 @@ export async function withdrawItem(db: D1Database, connectionId: string, id: str
   if (!item) return { ok: false, reason: "not_found" };
   if (result.meta.changes > 0) return { ok: true, item };
   if (item.status === "withdrawn") return { ok: true, item, alreadyApplied: true };
-  return { ok: false, reason: "wrong_state", status: item.status };
+  return { ok: false, reason: "wrong_state", status: item.status, item };
 }
 
 export interface AgentCount {
@@ -223,28 +311,34 @@ export interface AgentCount {
 export const PER_AGENT_LIMIT = 200;
 
 export interface Inbox {
-  /** Open, not snoozed: urgent first, then oldest first. At most LIMITS.inboxList rows; `activeTotal` is the true count. */
+  /** Open, not snoozed, not expired: urgent first, then oldest first. At most LIMITS.inboxList rows; `activeTotal` is the true count. */
   active: Item[];
   activeTotal: number;
   /** True count of active urgent questions (not limited by the list bound). */
   urgentTotal: number;
-  /** Open and snoozed, bounded the same way, so many parked items can never hide the active ones. */
+  /** Open, snoozed and not expired, bounded the same way, so many parked items can never hide the active ones. */
   snoozed: Item[];
   snoozedTotal: number;
   /** True per-agent counts of active questions (not limited by the list bound). */
   perAgent: AgentCount[];
+  /** Everything the human can no longer act on: answered/done/withdrawn plus the expired open questions. */
   history: Item[];
 }
 
-/** Human side: open questions (every connection), split into active and snoozed with true counts, and recent history. */
-export async function listInbox(db: D1Database): Promise<Inbox> {
+/**
+ * Human side: open questions (every connection), split into active and snoozed with true counts, and
+ * recent history. An expired question (deadline passed, still open) is in none of the open lists and
+ * in none of the counts; it belongs to the history. `now` is a parameter so lists, counts and the
+ * rendered page all judge expiry at the same instant.
+ */
+export async function listInbox(db: D1Database, now = Date.now()): Promise<Inbox> {
   const openList = (snoozed: boolean) =>
     db
       .prepare(
-        `SELECT ${COLUMNS} FROM items WHERE status = 'open' AND snoozed_at IS ${snoozed ? "NOT NULL" : "NULL"}
+        `SELECT ${COLUMNS} FROM items WHERE status = 'open' AND snoozed_at IS ${snoozed ? "NOT NULL" : "NULL"} AND ${notExpiredSql("?2")}
          ORDER BY urgent DESC, created_at ASC, id ASC LIMIT ?1`,
       )
-      .bind(LIMITS.inboxList)
+      .bind(LIMITS.inboxList, now)
       .all<Row>();
   const [active, snoozed, agents, activeCount, snoozedCount, history] = await Promise.all([
     openList(false),
@@ -252,20 +346,30 @@ export async function listInbox(db: D1Database): Promise<Inbox> {
     db
       .prepare(
         `SELECT connection_id, MAX(label) AS label, COUNT(*) AS n FROM items
-         WHERE status = 'open' AND snoozed_at IS NULL GROUP BY connection_id ORDER BY n DESC, label ASC LIMIT ?1`,
+         WHERE status = 'open' AND snoozed_at IS NULL AND ${notExpiredSql("?2")} GROUP BY connection_id ORDER BY n DESC, label ASC LIMIT ?1`,
       )
-      .bind(PER_AGENT_LIMIT)
+      .bind(PER_AGENT_LIMIT, now)
       .all<{ connection_id: string; label: string; n: number }>(),
     // Own COUNTs: the per-agent breakdown above is bounded and must not define the totals.
     db
-      .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(urgent = 1), 0) AS u FROM items WHERE status = 'open' AND snoozed_at IS NULL`)
+      .prepare(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(urgent = 1), 0) AS u FROM items
+         WHERE status = 'open' AND snoozed_at IS NULL AND ${notExpiredSql("?1")}`,
+      )
+      .bind(now)
       .first<{ n: number; u: number }>(),
-    db.prepare(`SELECT COUNT(*) AS n FROM items WHERE status = 'open' AND snoozed_at IS NOT NULL`).first<{ n: number }>(),
+    db
+      .prepare(`SELECT COUNT(*) AS n FROM items WHERE status = 'open' AND snoozed_at IS NOT NULL AND ${notExpiredSql("?1")}`)
+      .bind(now)
+      .first<{ n: number }>(),
+    // An expired row is open, so the CHECK constraints guarantee answered_at/done_at/withdrawn_at are
+    // NULL for it: deadline_at is reached in the COALESCE only for expired questions.
     db
       .prepare(
-        `SELECT ${COLUMNS} FROM items WHERE status != 'open'
-         ORDER BY COALESCE(done_at, withdrawn_at, answered_at, created_at) DESC, id DESC LIMIT 50`,
+        `SELECT ${COLUMNS} FROM items WHERE status != 'open' OR (${expiredSql("?1")})
+         ORDER BY COALESCE(done_at, withdrawn_at, answered_at, deadline_at, created_at) DESC, id DESC LIMIT 50`,
       )
+      .bind(now)
       .all<Row>(),
   ]);
   const perAgent = agents.results.map((r) => ({ connectionId: r.connection_id, label: r.label, count: r.n }));
@@ -292,24 +396,61 @@ export async function getItemsForHuman(db: D1Database, ids: string[]): Promise<M
 
 /**
  * Human side: park an open item under "Später" (snoozed) or bring it back. Only open items change;
- * the status stays 'open', so agents are unaffected. Returns false when the item is no longer open.
+ * the status stays 'open', so agents are unaffected. Returns false when the item is no longer open
+ * or its deadline has passed (an expired question is out of the human's hands, like answering it).
  */
 export async function setSnoozed(db: D1Database, id: string, snoozed: boolean, now = Date.now()): Promise<boolean> {
   const result = await db
-    .prepare(`UPDATE items SET snoozed_at = ?2 WHERE id = ?1 AND status = 'open'`)
-    .bind(id, snoozed ? now : null)
+    .prepare(`UPDATE items SET snoozed_at = ?2 WHERE id = ?1 AND status = 'open' AND ${notExpiredSql("?3")}`)
+    .bind(id, snoozed ? now : null, now)
     .run();
   return result.meta.changes > 0;
 }
 
+/** A question counts for the daily reminder once it has waited this long (so the morning push is about yesterday's work). */
+export const REMINDER_AFTER_MS = 20 * 60 * 60 * 1000;
+
+/**
+ * The daily reminder: how many questions wait on the human (open, not snoozed, not expired) and
+ * when the oldest of them arrived -- but only if that oldest one has been waiting longer than
+ * REMINDER_AFTER_MS. Null means there is nothing to remind about.
+ */
+export async function dueReminder(db: D1Database, now = Date.now()): Promise<{ count: number; oldestAt: number } | null> {
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM items
+       WHERE status = 'open' AND snoozed_at IS NULL AND ${notExpiredSql("?1")}`,
+    )
+    .bind(now)
+    .first<{ n: number; oldest: number | null }>();
+  if (!row || row.n === 0 || row.oldest === null) return null;
+  return row.oldest <= now - REMINDER_AFTER_MS ? { count: row.n, oldestAt: row.oldest } : null;
+}
+
+/**
+ * Claims the reminder of one Berlin day ("YYYY-MM-DD"), atomically: only the first caller gets true.
+ * Cron Triggers are delivered at least once, so a repeated run of the same schedule must not push
+ * twice. Claiming before sending also means a failed send is not retried for the rest of the day;
+ * that is the cheaper mistake (the devices are notified again the next morning).
+ */
+export async function claimReminderDay(db: D1Database, day: string, now = Date.now()): Promise<boolean> {
+  const row = await db
+    .prepare(`INSERT INTO reminder_log (day, sent_at) VALUES (?1, ?2) ON CONFLICT (day) DO NOTHING RETURNING day`)
+    .bind(day, now)
+    .first<{ day: string }>();
+  if (!row) return false;
+  await db.prepare(`DELETE FROM reminder_log WHERE day < date(?1, '-7 days')`).bind(day).run();
+  return true;
+}
+
 // ---------------------------------------------------------------- pickups (check_answers)
 
-/** Cheap upsert: remembers when a connection last read its answers. */
+/** Cheap upsert: remembers when a connection last read its answers (never moves backwards when checks overlap). */
 export async function recordPickup(db: D1Database, conn: ConnectionRef, now = Date.now()): Promise<void> {
   await db
     .prepare(
       `INSERT INTO connection_pickups (connection_id, label, last_check_at) VALUES (?1, ?2, ?3)
-       ON CONFLICT (connection_id) DO UPDATE SET label = excluded.label, last_check_at = excluded.last_check_at`,
+       ON CONFLICT (connection_id) DO UPDATE SET label = excluded.label, last_check_at = MAX(last_check_at, excluded.last_check_at)`,
     )
     .bind(conn.id, conn.label, now)
     .run();
@@ -334,6 +475,17 @@ export async function listUnreadAnswers(db: D1Database): Promise<Map<string, num
     )
     .all<{ connection_id: string; n: number }>();
   return new Map(rows.results.map((r) => [r.connection_id, r.n]));
+}
+
+/** Pickup times of exactly these connections (the history rows), independent of the 500 cap of listPickups. */
+export async function listPickupsFor(db: D1Database, ids: string[]): Promise<Map<string, number>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = await db
+    .prepare(`SELECT connection_id, last_check_at FROM connection_pickups WHERE connection_id IN (${unique.map((_, i) => `?${i + 1}`).join(",")})`)
+    .bind(...unique)
+    .all<{ connection_id: string; last_check_at: number }>();
+  return new Map(rows.results.map((r) => [r.connection_id, r.last_check_at]));
 }
 
 export async function listPickups(db: D1Database): Promise<Map<string, number>> {
@@ -433,6 +585,10 @@ export interface Job {
   nextRunAt: number | null;
   lastReportAt: number;
   createdAt: number;
+  /** One sentence: what the human must do himself. Set only when the agent needs him. */
+  action: string | null;
+  /** Where to do it (validated allow-list: https, codex://threads/<id>, claude://code|claude.ai/...). */
+  url: string | null;
 }
 
 interface JobRow {
@@ -446,9 +602,11 @@ interface JobRow {
   next_run_at: number | null;
   last_report_at: number;
   created_at: number;
+  action: string | null;
+  url: string | null;
 }
 
-const JOB_COLUMNS = "connection_id, label, job, title, state, schedule, note, next_run_at, last_report_at, created_at";
+const JOB_COLUMNS = "connection_id, label, job, title, state, schedule, note, next_run_at, last_report_at, created_at, action, url";
 
 function toJob(row: JobRow): Job {
   return {
@@ -462,6 +620,8 @@ function toJob(row: JobRow): Job {
     nextRunAt: row.next_run_at,
     lastReportAt: row.last_report_at,
     createdAt: row.created_at,
+    action: row.action,
+    url: row.url,
   };
 }
 
@@ -487,15 +647,29 @@ export async function reportJob(db: D1Database, conn: ConnectionRef, input: Repo
   const existed = (await getJob(db, conn.id, input.job)) !== null;
   const result = await db
     .prepare(
-      `INSERT INTO jobs (connection_id, job, label, title, state, schedule, note, next_run_at, last_report_at, created_at)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9
+      `INSERT INTO jobs (connection_id, job, label, title, state, schedule, note, next_run_at, last_report_at, created_at, action, url)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?11, ?12
        WHERE EXISTS (SELECT 1 FROM jobs WHERE connection_id = ?1 AND job = ?2)
           OR (SELECT COUNT(*) FROM jobs WHERE connection_id = ?1) < ?10
        ON CONFLICT (connection_id, job) DO UPDATE SET
          label = excluded.label, title = excluded.title, state = excluded.state, schedule = excluded.schedule,
-         note = excluded.note, next_run_at = excluded.next_run_at, last_report_at = excluded.last_report_at`,
+         note = excluded.note, next_run_at = excluded.next_run_at, last_report_at = excluded.last_report_at,
+         action = excluded.action, url = excluded.url`,
     )
-    .bind(conn.id, input.job, conn.label, input.title, input.state, input.schedule, input.note, input.nextRunAt, now, LIMITS.maxJobsPerConnection)
+    .bind(
+      conn.id,
+      input.job,
+      conn.label,
+      input.title,
+      input.state,
+      input.schedule,
+      input.note,
+      input.nextRunAt,
+      now,
+      LIMITS.maxJobsPerConnection,
+      input.action,
+      input.url,
+    )
     .run();
   if (result.meta.changes === 0) return { kind: "limit" };
   const stored = await getJob(db, conn.id, input.job);
@@ -517,25 +691,35 @@ export async function clearJob(db: D1Database, connectionId: string, job: string
 
 /**
  * Human side: jobs of every connection. The list is bounded, so the ones needing attention
- * (failed, or overdue: next_run_at before overdueBefore) are selected first and can never be
- * pushed out by many healthy jobs; then most recently reported first.
+ * (an action for the human, failed, or overdue: next_run_at before overdueBefore) are selected
+ * first and can never be pushed out by healthy jobs; a job the agent asked the human to act on
+ * outranks even the failed and overdue ones, and inside that first tier only recency counts, so
+ * nothing but newer actions can ever displace it. Next come the active jobs ahead of the resting ones
+ * ("Ruht", see version.isResting), so a pile of old resting entries cannot push out a job that is running.
+ * Inside the tiers: most recently reported first. Same ranking as the groups in the UI (ui.ts, groupJobs).
  */
-export async function listJobs(db: D1Database, overdueBefore: number): Promise<Job[]> {
+export async function listJobs(db: D1Database, now: number): Promise<Job[]> {
   const rows = await db
     .prepare(
       `SELECT ${JOB_COLUMNS} FROM jobs
-       ORDER BY (state = 'failed' OR (next_run_at IS NOT NULL AND next_run_at < ?1)) DESC,
+       ORDER BY (action IS NOT NULL) DESC,
+                (action IS NULL AND (state = 'failed' OR (next_run_at IS NOT NULL AND next_run_at < ?1))) DESC,
+                (action IS NOT NULL OR state = 'failed' OR (next_run_at IS NOT NULL AND next_run_at < ?1) OR NOT ${restingSql("?2", "?3", "?4")}) DESC,
                 last_report_at DESC, connection_id ASC, job ASC
        LIMIT 500`,
     )
-    .bind(overdueBefore)
+    .bind(now - OVERDUE_AFTER_MS, now - PAUSED_REST_AFTER_MS, now - SILENT_REST_AFTER_MS, now)
     .all<JobRow>();
   return rows.results.map(toJob);
 }
 
-/** Deletes jobs without a report for 30 days, and report-budget buckets older than a day. */
+/** Deletes jobs without a report for LIMITS.jobRetentionMs (7 days) unless a run is still ahead, and report-budget buckets older than a day. */
 export async function purgeStaleJobs(db: D1Database, now = Date.now()): Promise<number> {
-  const result = await db.prepare(`DELETE FROM jobs WHERE last_report_at < ?1`).bind(now - LIMITS.jobRetentionMs).run();
+  // A job with a run still ahead (e.g. monthly) is kept: deleting it between runs would only make it vanish and reappear.
+  const result = await db
+    .prepare(`DELETE FROM jobs WHERE last_report_at < ?1 AND (next_run_at IS NULL OR next_run_at <= ?2)`)
+    .bind(now - LIMITS.jobRetentionMs, now)
+    .run();
   await db
     .prepare(`DELETE FROM job_report_usage WHERE bucket < ?1`)
     .bind(Math.floor((now - 24 * 60 * 60 * 1000) / LIMITS.reportBudgetWindowMs))

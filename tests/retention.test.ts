@@ -27,6 +27,8 @@ const input = (n: number) => ({
   tag: null,
   why: null,
   recommendationReason: null,
+  deadlineAt: null,
+  ifNoAnswer: null,
 });
 
 describe("creation budget", () => {
