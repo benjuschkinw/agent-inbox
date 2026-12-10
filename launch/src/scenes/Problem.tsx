@@ -6,21 +6,30 @@ import { Backdrop, GradientText, Headline, Pulse, ease, setupColor, useLayout } 
 const PANES: { agent: string; task: string; log: string[]; ask: string }[] = [
   { agent: "claude-code", task: "api-refactor", log: ["✓ 38 files changed", "✓ typecheck passed"], ask: "Delete the old /v1 routes?" },
   { agent: "codex", task: "flaky-tests", log: ["✓ 680 tests, 1 flaky", "✓ PR #214 is green"], ask: "Merge PR #214?" },
-  { agent: "chatgpt", task: "research", log: ["✓ 12 sources read", "✓ summary drafted"], ask: "Which region to compare?" },
-  { agent: "claude-code", task: "migrations", log: ["✓ dry run ok", "✓ backup taken"], ask: "Apply to production?" },
-  { agent: "codex", task: "release", log: ["✓ changelog written", "✓ tag v0.4.0 ready"], ask: "Publish the release?" },
-  { agent: "claude-code", task: "deps", log: ["✓ 23 updates", "✗ 1 major bump"], ask: "Take the major version?" },
+  { agent: "chatgpt", task: "research", log: ["✓ 12 sources read", "✓ summary drafted"], ask: "Include last year's data?" },
+  { agent: "chatgpt", task: "dots", log: ["✓ 9 threads triaged", "✓ reply drafted"], ask: "Send the reply to the team?" },
+  { agent: "chatgpt", task: "scheduled · Mon 07:00", log: ["✓ sales data pulled", "✓ digest drafted"], ask: "Which region to compare?" },
+  { agent: "any MCP client", task: "deploy-script", log: ["✓ build 1.4.2", "✓ canary healthy"], ask: "Roll out to all regions?" },
 ];
 
-/** 3–8 s: every agent stuck on "waiting for input…" while the night goes by. */
+const grid = (vertical: boolean) => ({ cols: vertical ? 2 : 3, paneW: vertical ? 454 : 520, paneH: vertical ? 300 : 250, gap: 28, font: 21, top: vertical ? 230 : 150 });
+
+/** Centres of the panes' amber waiting dots: the reveal flies them into the tray. */
+export const waitingDots = (vertical: boolean, margin: number) => {
+  const { cols, paneW, paneH, gap, font, top } = grid(vertical);
+  const line = font * 1.6;
+  return PANES.map((_, i) => ({
+    x: margin + (i % cols) * (paneW + gap) + 24 + font * 0.3,
+    y: top + Math.floor(i / cols) * (paneH + gap) + 18 + line * 1.2 + 10 + line * 3 + line / 2,
+    r: font * 0.3,
+  }));
+};
+
+/** 3–6.5 s: every agent stuck on "waiting for input" while the night goes by. */
 export const Problem: React.FC = () => {
   const f = useCurrentFrame();
   const { vertical, margin } = useLayout();
-  const cols = vertical ? 2 : 3;
-  const paneW = vertical ? 454 : 520;
-  const paneH = vertical ? 300 : 250;
-  const gap = 28;
-  const font = vertical ? 21 : 21;
+  const { cols, paneW, paneH, gap, font, top } = grid(vertical);
   const gridW = cols * paneW + (cols - 1) * gap;
   const minutes = 47 + Math.floor(f / 30); // the clock runs fast: a night in five seconds
   const clock = `3:${String(minutes % 60).padStart(2, "0")} AM`;
@@ -35,7 +44,7 @@ export const Problem: React.FC = () => {
         style={{
           position: "absolute",
           left: margin,
-          top: vertical ? 230 : 150,
+          top,
           width: gridW,
           display: "flex",
           flexWrap: "wrap",
@@ -67,8 +76,8 @@ export const Problem: React.FC = () => {
                 overflow: "hidden",
               }}
             >
-              <div style={{ color: C.muted, marginBottom: 10 }}>
-                {p.agent} <span style={{ color: C.dim }}>· {p.task}</span>
+              <div style={{ color: C.muted, marginBottom: 10, fontSize: font * 1.2 }}>
+                <span style={{ color: C.fg, fontWeight: 600 }}>{p.agent}</span> <span style={{ color: C.muted }}>· {p.task}</span>
               </div>
               {p.log.map((l, j) => (
                 <div key={j} style={{ color: l.startsWith("✗") ? C.orange : C.dim }}>{l}</div>

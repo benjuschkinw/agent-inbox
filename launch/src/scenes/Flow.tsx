@@ -5,29 +5,29 @@ import { Backdrop, Glow, Landing, Line, Logo, Phone, Tap, Terminal, ease, rise, 
 
 // Real inbox UI, rendered at 2x from the Worker (see launch/README.md). Image px are 780 wide.
 const IMG_W = 780;
-const SCROLL_TO = 1110;
-const TAP_OPTION = { x: 390, y: 1747 };
-const TAP_SEND = { x: 390, y: 2634 };
+const SCROLL_TO = 1201;
+const TAP_OPTION = { x: 390, y: 1838 };
+const SENDBAR_H = 130; // the real sticky send bar (ui/sendbar.png), pinned to the bottom of the screen
+const SCREEN_H = 1688; // 844 css px at 2x
 /** Camera focus, in image px from the top of the visible screen: notification → question → options → "sent". */
 const focusY = (f: number) =>
-  f < T.tapPush + 40
-    ? interpolate(f, [T.tapPush, T.tapPush + 40], [560, 820], CLAMP)
-    : f < T.unzoom[1]
-      ? interpolate(f, [T.scroll[0], T.scroll[1]], [820, 1690 - SCROLL_TO], CLAMP)
-      : 900;
+  f < T.unzoom[1]
+    ? interpolate(f, [T.tapPush, T.tapPush + 40, T.list, T.scroll[0], T.scroll[1]], [560, 482, 482, 822, 1781 - SCROLL_TO], CLAMP)
+    : 921;
 const CLAMP = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
 export const T = {
   phoneIn: 110,
   push: 180,
   tapPush: 260,
-  scroll: [320, 400] as const,
+  list: 330, // hold on the agent rows: every agent's questions in one list
+  scroll: [350, 420] as const,
   zoom: [196, 236] as const, // push in on the notification, then ride along to the question and its options
-  tapOption: 420,
-  unzoom: [446, 476] as const,
-  tapSend: 488,
-  received: 508,
-  rezoom: [512, 548] as const, // push in again on "1 answer sent"
+  tapOption: 440,
+  unzoom: [466, 496] as const,
+  tapSend: 508,
+  received: 528,
+  rezoom: [532, 568] as const, // push in again on "1 answer sent"
 };
 
 const K: React.FC<{ k: string }> = ({ k }) => <span style={{ color: B.glow ? "#9fb0ff" : C.muted }}>"{k}"</span>;
@@ -123,6 +123,8 @@ const LockScreen: React.FC<{ w: number }> = ({ w }) => {
 /** The one sentence that matters in each beat, large enough to read on a phone. */
 const BEATS = [
   { from: 0, label: "codex asks", text: "Merge PR #214 although one flaky test is red?" },
+  { from: T.tapPush + 10, label: "your inbox", text: "Claude Code, Codex, ChatGPT: one list." },
+  { from: T.list + 6, label: "codex asks", text: "Merge PR #214 although one flaky test is red?" },
   { from: T.tapOption + 4, label: "you answer", text: "Merge and mark the test flaky" },
   { from: T.received, label: "codex continues", text: "Marking the test flaky, merging #214." },
 ];
@@ -136,8 +138,8 @@ const Caption: React.FC<{ size: number; width: number; style: React.CSSPropertie
         const o = Math.min(ease(f, b.from + (i ? 0 : 6), b.from + 16), next === undefined ? 1 : ease(f, next - 8, next, [1, 0]));
         if (o <= 0) return null;
         return (
-          <div key={b.label} style={{ position: "absolute", top: 0, opacity: o, transform: `translateY(${(1 - o) * 12}px)` }}>
-            <div style={{ fontFamily: mono, fontSize: size * 0.5, color: i === 1 ? C.orange : C.muted, marginBottom: size * 0.25 }}>{b.label}</div>
+          <div key={i} style={{ position: "absolute", top: 0, opacity: o, transform: `translateY(${(1 - o) * 12}px)` }}>
+            <div style={{ fontFamily: mono, fontSize: size * 0.5, color: b.label === "you answer" ? C.orange : C.muted, marginBottom: size * 0.25 }}>{b.label}</div>
             <div style={{ fontFamily: sans, fontWeight: 600, fontSize: size, lineHeight: 1.12, letterSpacing: B.headlineTracking, color: C.fg, textWrap: "balance" } as React.CSSProperties}>{b.text}</div>
           </div>
         );
@@ -161,11 +163,12 @@ const Screen: React.FC<{ w: number }> = ({ w }) => {
       <AbsoluteFill style={{ opacity: open, transform: `scale(${0.94 + 0.06 * open})`, background: "#000" }}>
         <Img src={staticFile(tapped ? "ui/question-tapped.png" : "ui/question.png")} style={{ position: "absolute", width: w, top: -scroll * k }} />
         <Img src={staticFile("ui/sent.png")} style={{ position: "absolute", width: w, top: 0, opacity: sent }} />
+        <Img src={staticFile("ui/sendbar.png")} style={{ position: "absolute", width: w, top: (SCREEN_H - SENDBAR_H) * k }} />
       </AbsoluteFill>
       <Tap x={w * 0.5} y={w * 0.78} at={T.tapPush} size={w * 0.18} />
       <Tap x={TAP_OPTION.x * k} y={ty(TAP_OPTION.y)} at={T.tapOption} size={w * 0.18} />
-      <Tap x={TAP_SEND.x * k} y={ty(TAP_SEND.y)} at={T.tapSend} size={w * 0.18} />
-      <Landing x={390 * k} y={802 * k} at={T.received} size={w * 0.16} />
+      <Tap x={390 * k} y={(SCREEN_H - SENDBAR_H / 2) * k} at={T.tapSend} size={w * 0.18} />
+      <Landing x={390 * k} y={823 * k} at={T.received} size={w * 0.16} />
     </AbsoluteFill>
   );
 };

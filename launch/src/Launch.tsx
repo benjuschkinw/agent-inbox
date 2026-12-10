@@ -11,9 +11,10 @@ import { Scene } from "./ui";
 const s = (sec: number) => Math.round(sec * 60);
 
 export const SCENES = [
-  { name: "cold-open", from: 0, dur: s(3), el: <ColdOpen />, fadeIn: 0 },
-  { name: "problem", from: s(3), dur: s(4), el: <Problem /> },
-  { name: "reveal", from: s(7), dur: s(2), el: <Reveal /> },
+  { name: "cold-open", from: 0, dur: s(2.5), el: <ColdOpen />, fadeIn: 0 },
+  // the grid cuts away and its amber signals carry straight on into the reveal
+  { name: "problem", from: s(2.5), dur: s(3.5), el: <Problem />, fadeOut: 0 },
+  { name: "reveal", from: s(6), dur: s(3), el: <Reveal />, fadeIn: 0 },
   { name: "flow", from: s(9), dur: s(11), el: <Flow /> },
   { name: "features", from: s(20), dur: CUT * 5, el: <Features />, fadeIn: 0, fadeOut: 0 },
   { name: "end", from: s(30), dur: s(5), el: <EndCard />, fadeOut: 0 },

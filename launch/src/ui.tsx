@@ -80,7 +80,7 @@ export const GradientText: React.FC<{ children: React.ReactNode; style?: React.C
 export const setupColor = B.emphasis === "bright" ? C.muted : C.fg;
 
 /** The brand's mark, optionally drawn on (progress 0..1); the accent element fades in last. */
-export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; variant?: "brand" | "mono"; small?: boolean; color?: string; accent?: string; land?: number }> = ({
+export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; variant?: "brand" | "mono"; small?: boolean; color?: string; accent?: string; land?: number; arrive?: boolean }> = ({
   size,
   draw = 1,
   blinkFrame,
@@ -89,6 +89,7 @@ export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; 
   color,
   accent,
   land,
+  arrive = false,
 }) => {
   const id = React.useId().replace(/:/g, "");
   const m = MARKS[B.mark];
@@ -104,8 +105,10 @@ export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; 
   };
   const a = cut.accent;
   // `land` = frames since the card lands: it drops into the tray and opens the amber ring (the film's signature).
-  const drop = land === undefined ? 1 : interpolate(land, [-14, 0], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.in(Easing.quad) });
-  const accentOpacity = land === undefined ? Math.max(0, Math.min(1, draw * 3 - 2)) * (B.id === "classic" ? 1 : blink) : ease(land, -14, -8);
+  // `arrive`: the card does not drop; it forms where the converging signals meet (scale pop instead).
+  const drop = land === undefined || arrive ? 1 : interpolate(land, [-14, 0], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.in(Easing.quad) });
+  const pop = land !== undefined && arrive ? interpolate(land, [0, 12], [1.3, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.back(2)) }) : 1;
+  const accentOpacity = land === undefined ? Math.max(0, Math.min(1, draw * 3 - 2)) * (B.id === "classic" ? 1 : blink) : arrive ? ease(land, -1, 1) : ease(land, -14, -8);
   const ring = land === undefined || land < 0 || land > 40 ? null : ease(land, 0, 40);
   return (
     <svg width={size} height={size} viewBox={`0 0 ${m.grid} ${m.grid}`} style={{ overflow: "visible", display: "block" }}>
@@ -122,7 +125,7 @@ export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; 
           <path key={i} d={d} pathLength={1} style={{ ...dash(i), opacity: B.id === "classic" && i === 2 ? blink : 1 }} />
         ))}
       </g>
-      {a?.kind === "path" ? <path d={a.d} fill={acc} opacity={accentOpacity} transform={`translate(0 ${(1 - drop) * -7})`} /> : null}
+      {a?.kind === "path" ? <path d={a.d} fill={acc} opacity={accentOpacity} transform={`translate(0 ${(1 - drop) * -7}) translate(12 9.6) scale(${pop}) translate(-12 -9.6)`} /> : null}
       {ring !== null ? <circle cx={12} cy={10} r={4 + ring * 9} fill="none" stroke={acc} strokeWidth={0.9} opacity={(1 - ring) * 0.95} /> : null}
       {a?.kind === "circle" ? <circle cx={a.cx} cy={a.cy} r={a.r} fill={acc} opacity={accentOpacity} /> : null}
       {a?.kind === "rect" ? <rect x={a.x} y={a.y} width={a.w} height={a.h} rx={a.rx} fill={acc} opacity={accentOpacity} transform={a.rotate ? `rotate(${a.rotate} ${a.x! + a.w! / 2} ${a.y! + a.h! / 2})` : undefined} /> : null}

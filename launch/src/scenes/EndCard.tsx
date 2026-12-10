@@ -4,6 +4,7 @@ import { C, mono } from "../theme";
 import { Backdrop, Glow, GradientText, Headline, Lockup, ease, rise, setupColor, useLayout } from "../ui";
 
 export const URL_TEXT = "github.com/benjuschkinw/agent-inbox";
+export const CLIENTS = "Claude Code · Codex · ChatGPT · any MCP client";
 
 /** The closing card; also used for the social stills (animate={false}). */
 export const EndCard: React.FC<{ animate?: boolean; compact?: boolean }> = ({ animate = true, compact = false }) => {
@@ -30,7 +31,10 @@ export const EndCard: React.FC<{ animate?: boolean; compact?: boolean }> = ({ an
             <GradientText>{vertical && !compact ? <>You answer<br />from your phone.</> : "You answer from your phone."}</GradientText>
           </Headline>
         </div>
-        <div style={{ fontFamily: mono, fontSize: compact ? 28 : vertical ? 34 : 38, color: C.muted, opacity: animate ? ease(frame, 60, 90) : 1 }}>{URL_TEXT}</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: compact ? 10 : 16, opacity: animate ? ease(frame, 60, 90) : 1 }}>
+          <div style={{ fontFamily: mono, fontSize: compact ? 24 : vertical ? 30 : 32, color: C.muted }}>{CLIENTS}</div>
+          <div style={{ fontFamily: mono, fontSize: compact ? 28 : vertical ? 34 : 38, color: C.fg }}>{URL_TEXT}</div>
+        </div>
       </AbsoluteFill>
     </AbsoluteFill>
   );

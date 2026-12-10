@@ -29,9 +29,13 @@ drawn on a 24-unit grid and have a heavier `small` cut for 16/32 px.
 
 Signal: near-black `#0d0d0c`, paper white `#f2efe8`, one amber accent `#ff9f0a` (`#e88600` on light backgrounds),
 Inter Tight for the wordmark and headlines, Geist Mono for terminal text. The mark is an inbox tray with one
-amber card inside it, half hidden by the front lip: the question waiting for you (picked by blind reading tests). Amber appears only on that card and on
-"waiting" states. The app UI (`src/html.ts`) uses the same palette: ink/paper buttons, amber only for the Recommended
-chip (dark text), status dots, waiting/urgent badges and the text-field focus halo. Every scene aligns its text to one left margin; all motion uses one easing curve.
+amber card inside it, half hidden by the front lip: the question waiting for you (picked by blind reading tests).
+
+Amber is the film's one signal: the cursor, the dot of every waiting agent, the card those dots fly into when the tray
+appears, and one ring wherever a question or an answer lands (the push, a tap, "1 answer sent", the closing lockup).
+The app UI (`src/html.ts`) uses the same palette: ink/paper buttons, amber only for the Recommended chip (dark text),
+status dots, waiting/urgent badges and the text-field focus halo. Scenes align text to one left margin (the reveal is
+centred); all motion uses one easing curve.
 
 `post` is a light brand: its end card and stills are done, but the full video would still need light-mode UI captures
 and light terminal panels before it could ship in that direction.
@@ -45,7 +49,7 @@ and light terminal panels before it could ship in that direction.
 | `src/theme.ts` | Resolves the active brand (inputProps `brand`), loads fonts, easing |
 | `explore-sheet.mjs` | Builds the brand comparison sheet from the per-brand PNGs |
 | `src/ui.tsx` | Shared pieces: backdrop, glow, phone frame (drawn here, generic), terminal, tap ring |
-| `src/scenes/` | Cold open, problem, logo reveal, the `ask` flow, feature cuts, end card |
+| `src/scenes/` | Cold open, the waiting agents, their signals converging into the tray, the `ask` flow, features, end card |
 | `src/Launch.tsx` | Scene timing (35 s at 60 fps) and the README loop |
 | `src/Stills.tsx` | Social card, app icon and mark stills |
 | `public/ui/` | Screenshots of the **real** inbox UI (see below) |
