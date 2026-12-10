@@ -21,6 +21,8 @@ export interface ScriptMessages {
   /** Fallback notification title when the payload is unreadable. */
   newQuestion: string;
   pushUnsupported: string;
+  /** Asked before sending when a started answer in the other tab cannot be kept. */
+  draftLostConfirm: string;
   serverRejected: string;
   pushDisable: string;
   pushEnable: string;
@@ -366,6 +368,7 @@ const de = {
 
   js: {
     newQuestion: "Neue Frage",
+    draftLostConfirm: "Eine angefangene Antwort im anderen Tab kann hier nicht zwischengespeichert werden und geht beim Senden verloren. Trotzdem senden?",
     pushUnsupported:
       "Benachrichtigungen werden hier nicht unterstützt. Auf dem iPhone: Seite im Safari öffnen, Teilen, „Zum Home-Bildschirm“, dann die App vom Home-Bildschirm öffnen.",
     serverRejected: "Der Server hat die Anfrage abgelehnt.",
@@ -547,6 +550,7 @@ const en: Messages = {
 
   js: {
     newQuestion: "New question",
+    draftLostConfirm: "A started answer in the other tab cannot be kept here and will be lost when you send. Send anyway?",
     pushUnsupported:
       "Notifications are not supported here. On iPhone: open the page in Safari, tap Share, “Add to Home Screen”, then open the app from the home screen.",
     serverRejected: "The server rejected the request.",

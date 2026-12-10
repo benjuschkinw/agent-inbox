@@ -172,23 +172,15 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
       return !started;
     }
   };
-  // Sending one tab's form navigates away: what was started in the OTHER form (Offen vs. Später) is kept
+  // Sending one tab's form navigates away: what was started in the OTHER form (Open vs. Later) is kept
   // for the page that follows; the sent form's own answers are gone with the send.
-  const heldForms = new Set();
   document.addEventListener("submit", (event) => {
     const form = event.target;
     if (!form || !form.matches || !form.matches('form[action="/inbox/answers"]')) return;
     let kept = false;
     try { kept = saveDraft(form); } catch (e) { /* storage unusable */ }
-    if (kept) return;
-    // The started answer in the other panel cannot be stored: show it once instead of losing it unseen. Nothing
-    // is sent yet; a form held back once sends on the next try, so two unstorable drafts cannot block each other.
-    if (heldForms.has(form)) return;
-    heldForms.add(form);
-    event.preventDefault();
-    const other = draftFields().find((el) => el.form !== form && (el.type === "radio" || el.type === "checkbox" ? el.checked : el.value.trim() !== ""));
-    const panel = other && other.closest ? other.closest('[role="tabpanel"]') : null;
-    if (panel && panel.hidden && showTab(panel.dataset.tab)) syncUrl(panel.dataset.tab, false);
+    // A started answer in the other form that cannot be stored is lost with this send: only with the owner's consent.
+    if (!kept && !window.confirm(${J(js.draftLostConfirm)})) event.preventDefault();
   });
   const restoreDraft = () => {
     const fields = readDraft();
@@ -218,6 +210,7 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
     for (const a of tabLinks) {
       const on = a.dataset.tab === key;
       a.setAttribute("aria-selected", on ? "true" : "false");
+      a.setAttribute("tabindex", on ? "0" : "-1"); // roving: Tab reaches the selected tab, arrows the others
     }
     const again = document.querySelector("a[data-pf-refresh]");
     if (again) again.setAttribute("href", "/inbox?tab=" + key);
@@ -245,6 +238,7 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
     });
     a.addEventListener("keydown", (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      if (event.key === " ") { if (activate(a.dataset.tab)) event.preventDefault(); return; } // Space activates like Enter
       const at = tabLinks.indexOf(a);
       const step = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabLinks.length - 1 }[event.key];
       if (step === undefined) return;
@@ -262,6 +256,7 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
     el.scrollIntoView({ block: "nearest" });
     el.focus({ preventScroll: true });
   };
+  { const now = currentTab(); if (now) showTab(now); } // tabindex for the roving focus (the links work without it)
   window.addEventListener("hashchange", revealHash);
   revealHash();
   restoreDraft();

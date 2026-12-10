@@ -70,6 +70,16 @@ describe("tab switching in push.js", () => {
     expect(page.state.replaced).toEqual([]); // no navigation
   });
 
+  it("keeps a roving tabindex and Space activates a tab", async () => {
+    const page = await boot("offen", "?tab=offen");
+    expect(page.tabs.map((a) => a.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1"]); // set at load
+    const space = { key: " ", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    page.tabs[1]!.fire("keydown", space);
+    expect(space.defaultPrevented).toBe(true);
+    expect(page.shown()).toEqual(["spaeter"]);
+    expect(page.tabs.map((a) => a.getAttribute("tabindex"))).toEqual(["-1", "0", "-1", "-1"]);
+  });
+
   it("arrow keys wrap around at both ends", async () => {
     const page = await boot("offen", "?tab=offen");
     const press = (k: string, key: string) => {
@@ -117,7 +127,7 @@ describe("page scripts with several panels", () => {
     expect(push).toContain("document.querySelectorAll('form[action=\"/inbox/answers\"]')");
     expect(push).toContain('document.addEventListener("submit"'); // the other form's draft survives a send
     expect(push).toContain("kept = saveDraft(form)");
-    expect(push).toContain("heldForms.add(form);\n    event.preventDefault();\n    const other = draftFields()"); // a draft that cannot be stored holds the send back
+    expect(push).toContain("!kept && !window.confirm("); // an unstorable draft is only dropped with consent
     expect(push).toContain("window.addEventListener(\"hashchange\", revealHash)");
     expect(push).toContain("if (panel.hidden) { showTab(panel.dataset.tab); syncUrl(panel.dataset.tab, true); }");
   });
