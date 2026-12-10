@@ -93,7 +93,7 @@ You need a Cloudflare account, Node.js 22 or newer, and Cloudflare Zero Trust (f
 method when you activate it, even on the free plan).
 
 ```sh
-git clone https://github.com/<you>/agent-inbox && cd agent-inbox
+git clone https://github.com/benjuschkinw/agent-inbox && cd agent-inbox
 npm ci
 npx wrangler login
 npm run setup            # optional: -- --name my-inbox --email you@example.com
