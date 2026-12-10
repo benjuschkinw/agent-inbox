@@ -252,7 +252,6 @@ function jobStateLabel(m: Messages, state: JobState): string {
 }
 
 const HOUR = 60 * 60 * 1000;
-const DAY = 24 * HOUR;
 
 /** Relative "X ago" for a past duration, in the UI language. */
 function ago(m: Messages, ms: number): string {

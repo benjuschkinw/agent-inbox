@@ -49,6 +49,17 @@ function json(status: number, value: unknown): Response {
 /** Served JS is generated per language (one language per deployment) from the dictionary; CSP stays script-src 'self'. */
 const J = (text: string): string => JSON.stringify(text);
 
+/**
+ * Cache-busting suffix of the icon URLs in the manifest. Icons are served with a one-week cache and
+ * an installed home-screen app keeps its tile far longer, so new icon bytes under an unchanged URL
+ * would not reach a device that already has the app. Bump this whenever `src/brand-icons.ts` is
+ * regenerated with different artwork. Never remove it and never reuse an older value: the bare
+ * `/app/icon-192.png` is the URL the pre-"signal" artwork was cached under.
+ */
+export const ICON_VERSION = "signal";
+
+const versioned = (path: string): string => `${path}?v=${ICON_VERSION}`;
+
 const manifest = (lang: Lang): string => {
   const m = messagesFor(lang);
   return JSON.stringify({
@@ -62,10 +73,10 @@ const manifest = (lang: Lang): string => {
     background_color: BRAND_COLORS.bg,
     theme_color: BRAND_COLORS.bg,
     icons: [
-      { src: "/app/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-      { src: "/app/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: "/app/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
-      { src: "/app/favicon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
+      { src: versioned("/app/icon-192.png"), sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: versioned("/app/icon-512.png"), sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: versioned("/app/icon-maskable-512.png"), sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: versioned("/app/favicon.svg"), sizes: "any", type: "image/svg+xml", purpose: "any" },
     ],
   });
 };
