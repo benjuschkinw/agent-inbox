@@ -52,6 +52,8 @@ export interface Messages {
   /** Local time of a timestamp (already formatted by the language's formatter). */
   time(formatted: string): string;
   timeFormat: { locale: string; timeZone: string };
+  /** Short weekday name as the language writes it; some ICU builds drop the German trailing dot. */
+  weekday(short: string): string;
 
   // generic
   errorTitle: string;
@@ -64,12 +66,15 @@ export interface Messages {
   accessNotConfigured: string;
   accessForbidden: string;
   accessRequired: string;
+  invalidEntry: string;
 
   // status
   statusOpen: string;
   statusAnswered: string;
   statusDone: string;
   statusWithdrawn: string;
+  /** Not a status in the database: an open question whose deadline has passed (store.isExpired). */
+  statusExpired: string;
   jobRunning: string;
   jobOk: string;
   jobFailed: string;
@@ -81,6 +86,12 @@ export interface Messages {
   agoMinutes(n: number): string;
   agoHours(n: number): string;
   agoDays(n: number): string;
+
+  // relative times in the future (the compact row of a job that runs without the human)
+  inNow: string;
+  inMinutes(n: number): string;
+  inHours(n: number): string;
+  inDays(n: number): string;
 
   // question card
   chooseAnswer: string;
@@ -99,13 +110,41 @@ export interface Messages {
   ownAnswerWithOption: string;
   yourAnswer: string;
   agentResult: string;
+  /** Chip on a question with a deadline; the argument is the formatted deadline. */
+  dueAt(formatted: string): string;
+  /** What the agent does without an answer by the deadline (plain text, escaped by the caller). */
+  withoutAnswer(text: string): string;
+
+  // history (expired questions and the lifecycle line)
+  /** Word before the timestamp of an expired question, instead of a bare time. */
+  historyDue: string;
+  notAnswerableAnyMore: string;
+  /** First line of the agent's result. */
+  lifeDone(head: string): string;
+  /** Trusted markup: `ago` is already escaped; `late` adds the "the agent may not come back" hint. */
+  lifeWaitingHtml(ago: string, late: boolean): string;
+  lifePickedHtml(ago: string): string;
 
   // jobs
   jobOverdue: string;
+  jobSilentForHours(n: number): string;
   jobSilentForDays(n: number): string;
   jobReported: string;
   jobNextRun: string;
-  jobsEmpty: string;
+  /** Trusted markup: shown when no job is reported at all. */
+  jobsEmptyHtml: string;
+  noJobNeedsYou: string;
+  groupNeedsYou(n: number): string;
+  groupWithoutYou(n: number): string;
+  groupResting(n: number): string;
+  /** What to do when the agent named no action itself. */
+  jobActionFailed: string;
+  jobActionOverdue: string;
+  jobDetails: string;
+  jobRemove: string;
+  openInCodex: string;
+  openInClaude: string;
+  openLink: string;
 
   // dashboard + tabs
   kpiOpen: string;
@@ -142,6 +181,8 @@ export interface Messages {
   flashRestored(n: number): string;
   flashDuplicate(n: number): string;
   flashWithdrawn(n: number): string;
+  flashJobRemoved: string;
+  flashExpired(n: number): string;
   tooMuchAtOnce: string;
   nothingEntered: string;
   tooManyItems(max: number): string;
@@ -195,6 +236,11 @@ export interface Messages {
   pushUrgentPrefix: string;
   pushAsks(label: string): string;
   pushBody: string;
+  /** Daily reminder about questions still waiting; `since` is the day the oldest one arrived. */
+  reminderOneTitle: string;
+  reminderManyTitle(n: number): string;
+  reminderOneBody(since: string): string;
+  reminderManyBody(since: string): string;
 
   // JSON errors of the PWA routes (shown by push.js / voice.js)
   pushNotAvailable: string;
@@ -219,6 +265,7 @@ const de = {
   appNameLong: "Agent-Postfach",
   time: (formatted) => `${formatted} Uhr`,
   timeFormat: { locale: "de-DE", timeZone: "Europe/Berlin" },
+  weekday: (short) => (short.endsWith(".") ? short : `${short}.`),
 
   errorTitle: "Fehler",
   backToInbox: "Zurück zum Postfach",
@@ -230,11 +277,13 @@ const de = {
   accessNotConfigured: "Der Zugang ist nicht konfiguriert.",
   accessForbidden: "Dieses Konto ist nicht berechtigt.",
   accessRequired: "Anmeldung über Cloudflare Access erforderlich.",
+  invalidEntry: "Ungültiger Eintrag.",
 
   statusOpen: "Offen",
   statusAnswered: "Beantwortet",
   statusDone: "Erledigt",
   statusWithdrawn: "Zurückgezogen",
+  statusExpired: "Verfallen",
   jobRunning: "läuft",
   jobOk: "erfolgreich",
   jobFailed: "Fehler",
@@ -245,6 +294,11 @@ const de = {
   agoMinutes: (n) => `vor ${n} Min.`,
   agoHours: (n) => `vor ${n} Std.`,
   agoDays: (n) => `vor ${n} Tagen`,
+
+  inNow: "jetzt",
+  inMinutes: (n) => `in ${n} Min.`,
+  inHours: (n) => `in ${n} Std.`,
+  inDays: (n) => `in ${n} Tagen`,
 
   chooseAnswer: "Antwort wählen",
   recommended: "Empfohlen",
@@ -261,12 +315,33 @@ const de = {
   ownAnswerWithOption: "Eigene Antwort oder Ergänzung zur gewählten Option",
   yourAnswer: "Deine Antwort",
   agentResult: "Was der Agent daraus gemacht hat",
+  dueAt: (formatted) => `Frist: ${formatted}`,
+  withoutAnswer: (text) => `Ohne Antwort: ${text}`,
+
+  historyDue: "Frist",
+  notAnswerableAnyMore: "Nicht mehr beantwortbar.",
+  lifeDone: (head) => `Erledigt: ${head}`,
+  lifeWaitingHtml: (ago, late) =>
+    `Antwort wartet auf Abholung &middot; beantwortet ${ago}${late ? " &middot; der Agent meldet sich vielleicht nicht mehr" : ""}`,
+  lifePickedHtml: (ago) => `Abgeholt, Ergebnis steht aus &middot; Agent sah zuletzt ${ago} nach`,
 
   jobOverdue: "überfällig",
+  jobSilentForHours: (n) => `seit ${n} Std. still`,
   jobSilentForDays: (n) => `seit ${n} Tagen still`,
   jobReported: "gemeldet",
   jobNextRun: "Nächster Lauf:",
-  jobsEmpty: "Gerade meldet kein Agent laufende Arbeit. Agenten tragen sich hier selbst ein.",
+  jobsEmptyHtml: "Gerade braucht dich kein Job. Es meldet auch kein Agent laufende Arbeit &ndash; Agenten tragen sich hier selbst ein.",
+  noJobNeedsYou: "Gerade braucht dich kein Job.",
+  groupNeedsYou: (n) => `Braucht dich (${n})`,
+  groupWithoutYou: (n) => `Läuft ohne dich (${n})`,
+  groupResting: (n) => `Ruht (${n})`,
+  jobActionFailed: "Fehler – im Chat des Agenten nachsehen",
+  jobActionOverdue: "Lauf ist überfällig – prüfen, ob der Agent noch läuft",
+  jobDetails: "Details",
+  jobRemove: "Entfernen",
+  openInCodex: "In Codex öffnen",
+  openInClaude: "In Claude öffnen",
+  openLink: "Öffnen",
 
   kpiOpen: "Offen",
   kpiUrgent: "Dringend",
@@ -300,6 +375,8 @@ const de = {
   flashRestored: (n) => `${dePlural(n, "Frage", "Fragen")} zurückgeholt.`,
   flashDuplicate: (n) => `${dePlural(n, "Frage war", "Fragen waren")} schon beantwortet.`,
   flashWithdrawn: (n) => `${dePlural(n, "Frage wurde", "Fragen wurden")} vom Agenten zurückgezogen.`,
+  flashJobRemoved: "Eintrag entfernt. Meldet der Agent wieder, erscheint er erneut.",
+  flashExpired: (n) => `Bei ${dePlural(n, "Frage", "Fragen")} war die Frist abgelaufen (im Verlauf).`,
   tooMuchAtOnce: "Das ist zu viel auf einmal. Bitte weniger Fragen gleichzeitig beantworten.",
   nothingEntered: "Bitte eine Option wählen, eine Antwort eintragen oder eine Frage auf Später legen.",
   tooManyItems: (max) => `Bitte höchstens ${max} Fragen auf einmal senden.`,
@@ -353,6 +430,10 @@ const de = {
   pushUrgentPrefix: "Dringend: ",
   pushAsks: (label) => `${label} fragt dich`,
   pushBody: "Tippen zum Antworten.",
+  reminderOneTitle: "1 Frage wartet auf dich",
+  reminderManyTitle: (n) => `${n} Fragen warten auf dich`,
+  reminderOneBody: (since) => `Seit ${since} · Tippen zum Antworten.`,
+  reminderManyBody: (since) => `Älteste seit ${since} · Tippen zum Antworten.`,
 
   pushNotAvailable: "Push-Benachrichtigungen sind nicht konfiguriert.",
   pushServiceUnsupported: "Dieser Push-Dienst wird nicht unterstützt.",
@@ -401,6 +482,7 @@ const en: Messages = {
   appNameLong: "Agent Inbox",
   time: (formatted) => formatted,
   timeFormat: { locale: "en-GB", timeZone: "Europe/Berlin" },
+  weekday: (short) => short,
 
   errorTitle: "Error",
   backToInbox: "Back to the inbox",
@@ -412,11 +494,13 @@ const en: Messages = {
   accessNotConfigured: "Access is not configured.",
   accessForbidden: "This account is not authorized.",
   accessRequired: "Sign-in through Cloudflare Access is required.",
+  invalidEntry: "Invalid entry.",
 
   statusOpen: "Open",
   statusAnswered: "Answered",
   statusDone: "Done",
   statusWithdrawn: "Withdrawn",
+  statusExpired: "Expired",
   jobRunning: "running",
   jobOk: "succeeded",
   jobFailed: "failed",
@@ -427,6 +511,11 @@ const en: Messages = {
   agoMinutes: (n) => `${n} min ago`,
   agoHours: (n) => `${n} hr ago`,
   agoDays: (n) => `${n} days ago`,
+
+  inNow: "now",
+  inMinutes: (n) => `in ${n} min`,
+  inHours: (n) => `in ${n} hr`,
+  inDays: (n) => `in ${n} days`,
 
   chooseAnswer: "Choose an answer",
   recommended: "Recommended",
@@ -443,12 +532,33 @@ const en: Messages = {
   ownAnswerWithOption: "Your own answer or addition to the selected option",
   yourAnswer: "Your answer",
   agentResult: "What the agent did with it",
+  dueAt: (formatted) => `Due: ${formatted}`,
+  withoutAnswer: (text) => `Without an answer: ${text}`,
+
+  historyDue: "Due",
+  notAnswerableAnyMore: "No longer answerable.",
+  lifeDone: (head) => `Done: ${head}`,
+  lifeWaitingHtml: (ago, late) =>
+    `Answer waiting to be picked up &middot; answered ${ago}${late ? " &middot; the agent may not come back" : ""}`,
+  lifePickedHtml: (ago) => `Picked up, result pending &middot; agent last checked ${ago}`,
 
   jobOverdue: "overdue",
+  jobSilentForHours: (n) => `silent for ${n} hr`,
   jobSilentForDays: (n) => `silent for ${n} days`,
   jobReported: "reported",
   jobNextRun: "Next run:",
-  jobsEmpty: "No agent is reporting running work right now. Agents register themselves here.",
+  jobsEmptyHtml: "No job needs you right now. No agent is reporting running work either &ndash; agents register themselves here.",
+  noJobNeedsYou: "No job needs you right now.",
+  groupNeedsYou: (n) => `Needs you (${n})`,
+  groupWithoutYou: (n) => `Runs without you (${n})`,
+  groupResting: (n) => `Resting (${n})`,
+  jobActionFailed: "Failed – look into the agent's chat",
+  jobActionOverdue: "Run is overdue – check whether the agent is still running",
+  jobDetails: "Details",
+  jobRemove: "Remove",
+  openInCodex: "Open in Codex",
+  openInClaude: "Open in Claude",
+  openLink: "Open",
 
   kpiOpen: "Open",
   kpiUrgent: "Urgent",
@@ -482,6 +592,9 @@ const en: Messages = {
   flashRestored: (n) => `${enPlural(n, "question", "questions")} brought back.`,
   flashDuplicate: (n) => `${enPlural(n, "question was", "questions were")} already answered.`,
   flashWithdrawn: (n) => `${enPlural(n, "question was", "questions were")} withdrawn by the agent.`,
+  flashJobRemoved: "Entry removed. If the agent reports again, it reappears.",
+  flashExpired: (n) =>
+    n === 1 ? "1 question had passed its deadline (in the history)." : `${n} questions had passed their deadline (in the history).`,
   tooMuchAtOnce: "That is too much at once. Please answer fewer questions at a time.",
   nothingEntered: "Please choose an option, enter an answer or move a question to Later.",
   tooManyItems: (max) => `Please send at most ${max} questions at a time.`,
@@ -535,6 +648,10 @@ const en: Messages = {
   pushUrgentPrefix: "Urgent: ",
   pushAsks: (label) => `${label} is asking you`,
   pushBody: "Tap to answer.",
+  reminderOneTitle: "1 question is waiting for you",
+  reminderManyTitle: (n) => `${n} questions are waiting for you`,
+  reminderOneBody: (since) => `Since ${since} · Tap to answer.`,
+  reminderManyBody: (since) => `Oldest since ${since} · Tap to answer.`,
 
   pushNotAvailable: "Push notifications are not configured.",
   pushServiceUnsupported: "This push service is not supported.",

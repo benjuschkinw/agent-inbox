@@ -1,6 +1,18 @@
 import type { Env, ConnectionProps } from "./env";
 import { isConnectionId, isOAuthConnectionId, isValidLabel, readBoundedText } from "./util";
-import { clearJob, createItem, getConnection, listForConnection, markDone, recordPickup, reportJob, withdrawItem, type Item } from "./store";
+import {
+  clearJob,
+  closeExpiredWithResult,
+  createItem,
+  getConnection,
+  isExpired,
+  listForConnection,
+  markDone,
+  recordPickup,
+  reportJob,
+  withdrawItem,
+  type Item,
+} from "./store";
 import { notifyNewItem } from "./push";
 import { JOB_STATES, LIMITS, validateAsk, validateClearStatus, validateMarkDone, validateNoArgs, validateReportStatus, validateWithdraw } from "./validate";
 
@@ -25,6 +37,7 @@ const TOOLS = [
       "Queue a question in the human's inbox; returns immediately, the human answers later (read it with check_answers). " +
       "Only for a concrete decision on work the human started or asked you to do, when you are blocked without it. One decision per ask: never bundle two topics or two decisions in one question; send separate asks instead. Never for status updates, summaries, alerts or FYIs: each ask sends a push notification; put those in your own chat instead. " +
       "Give enough context to decide; optionally 2-8 options, a recommendation (with reason), why you ask, a tag and urgent. Re-asking an identical open question returns the existing item. " +
+      "If the decision has a real time limit, set deadline and say in if_no_answer what you will do without an answer: once the deadline has passed the human can no longer answer, check_answers reports the question as expired, and you apply that fallback and withdraw it. " +
       INFORMATION_ONLY,
     inputSchema: {
       type: "object",
@@ -61,6 +74,17 @@ const TOOLS = [
           maxLength: LIMITS.recommendationReason,
           description: "Optional: why you recommend it. Requires recommendation.",
         },
+        deadline: {
+          type: "string",
+          description:
+            "Optional: until when an answer is still useful, as an ISO 8601 date-time with offset or Z (e.g. 2026-12-11T14:00:00+01:00). Must be in the future and at most 60 days ahead. Only set it when the decision really has a time limit.",
+        },
+        if_no_answer: {
+          type: "string",
+          minLength: 1,
+          maxLength: LIMITS.ifNoAnswer,
+          description: "Optional, one short sentence in the human's language: what you will do if no answer arrives by the deadline. Requires deadline.",
+        },
       },
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -69,8 +93,8 @@ const TOOLS = [
     name: "check_answers",
     title: "Check for answers",
     description:
-      "Read-only. Lists answers to your questions (answered, not yet done) and your still-open questions. " +
-      "Call mark_done once you have acted on an answer. " +
+      "Read-only. Lists answers to your questions (answered, not yet done), your still-open questions and, separately, the expired ones (deadline passed, no answer possible any more). " +
+      "Call mark_done once you have acted on an answer; for an expired question apply your if_no_answer fallback and withdraw it. " +
       INFORMATION_ONLY,
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -79,7 +103,7 @@ const TOOLS = [
     name: "mark_done",
     title: "Mark an answered question as done",
     description:
-      "Record what you did with an answered question; it then leaves check_answers. Own answered items only; repeating the call is harmless.",
+      "Record what you did with an answered question; it then leaves check_answers. Own answered items only; on a question that expired unanswered the note is kept and the question is closed instead (it answers with status \"withdrawn\"). Repeating the call is harmless.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -95,7 +119,7 @@ const TOOLS = [
     name: "withdraw",
     title: "Withdraw an open question",
     description:
-      "Withdraw one of your own still-open questions (e.g. obsolete). Answered ones cannot be withdrawn; use mark_done. Repeating is harmless.",
+      "Withdraw one of your own still-open questions (e.g. obsolete, or expired after its deadline). Answered ones cannot be withdrawn; use mark_done. Repeating is harmless.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -108,7 +132,8 @@ const TOOLS = [
     name: "report_status",
     title: "Report the status of a job",
     description:
-      "Report or update one long-running or recurring job so the human sees it on the \"Running\" tab. Upsert by job key; each call replaces the whole entry (omitted optional fields are cleared). No notification is sent.",
+      "Report or update one long-running or recurring job so the human sees it on the \"Running\" tab. Upsert by job key; each call replaces the whole entry (omitted optional fields are cleared). No notification is sent. " +
+      "If the human must act himself, set action (what to do) and url (where); without action the job is listed as running without him.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -120,6 +145,20 @@ const TOOLS = [
         schedule: { type: "string", minLength: 1, maxLength: LIMITS.jobSchedule, description: "Optional free text, e.g. \"daily 7:00\"." },
         note: { type: "string", minLength: 1, maxLength: LIMITS.jobNote, description: "Optional short note, e.g. last result or error." },
         next_run_at: { type: "string", description: "Optional ISO 8601 date-time with offset of the next planned run." },
+        action: {
+          type: "string",
+          minLength: 1,
+          maxLength: LIMITS.jobAction,
+          description:
+            "Optional, one short sentence: what the human must do himself, in his language. Set it only when he is actually needed; leave it out for jobs that run without him.",
+        },
+        url: {
+          type: "string",
+          minLength: 1,
+          maxLength: LIMITS.jobUrl,
+          description:
+            "Optional: where to do it. Allowed are an https:// URL (no credentials), codex://threads/<thread-id> (a Codex agent's own thread) and claude://code/... or claude://claude.ai/.... Anything else is rejected.",
+        },
       },
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -260,7 +299,9 @@ export async function handleMcp(
         serverInfo: SERVER_INFO,
         instructions:
           "Personal inbox of one human. Use ask only when you are blocked on a concrete decision about work the human started or asked for, then check_answers and mark_done. Never use ask for status updates, summaries, alerts or FYIs. One decision per ask; separate topics get separate asks. Set urgent only for real time pressure. " +
+          "When a decision has a real time limit, set deadline (ISO 8601 with offset) and if_no_answer (what you will do without an answer); after the deadline the human can no longer answer, check_answers lists the question as expired, and you apply that fallback and withdraw it. " +
           "For long-running or recurring work, call report_status at the start and end of each run (state plus next run) so the human sees what runs in parallel; keep each job key stable, and clear_status when a job is discontinued. " +
+          "If the human must act, set action (what to do) and url (where); Codex agents can link their own thread as codex://threads/$CODEX_THREAD_ID. " +
           INFORMATION_ONLY,
       });
     }
@@ -293,9 +334,10 @@ async function callTool(
 ): Promise<ToolResult> {
   switch (name) {
     case "ask": {
-      const input = validateAsk(args);
+      const now = Date.now();
+      const input = validateAsk(args, now);
       if (!input.ok) return toolError(`Invalid input: ${input.error}`);
-      const outcome = await createItem(env.DB, { id: connection.connectionId, label: connection.label }, input.value);
+      const outcome = await createItem(env.DB, { id: connection.connectionId, label: connection.label }, input.value, now);
       if (outcome.kind === "budget") {
         return toolError(
           `Too many new questions (limit ${LIMITS.askBudget} per 24 hours). Wait before asking more; identical re-asks do not count.`,
@@ -303,18 +345,22 @@ async function callTool(
       }
       if (outcome.kind === "limit") {
         return toolError(
-          `Too many pending questions (limit ${LIMITS.maxActivePerConnection}). Wait for answers, then mark_done or withdraw items.`,
+          `Too many pending questions (limit ${LIMITS.maxActivePerConnection}). Wait for answers, then mark_done or withdraw items (expired questions count too).`,
         );
       }
       // Only a genuinely new item notifies the human; idempotent replays stay silent. Fire and forget:
       // notifyNewItem never throws and runs after the response, so push cannot fail or slow down ask.
       if (outcome.kind === "created") waitUntil(notifyNewItem(env, connection.label, outcome.item.id, outcome.item.urgent));
+      const expired = isExpired(outcome.item, now);
       return toolOk({
         id: outcome.item.id,
-        status: outcome.item.status,
+        status: expired ? "expired" : outcome.item.status,
         deduplicated: outcome.kind === "duplicate",
-        note:
-          outcome.item.status === "answered"
+        // The deadline of the stored item, which for a deduplicated re-ask is the one of the queued question.
+        ...(outcome.item.deadlineAt !== null ? { deadline: iso(outcome.item.deadlineAt) } : {}),
+        note: expired
+          ? "An identical question is still queued but its deadline has passed; it can no longer be answered. Apply your fallback and withdraw it."
+          : outcome.item.status === "answered"
             ? "An identical question was already answered; read it with check_answers."
             : "Queued. The human answers asynchronously; call check_answers later.",
       });
@@ -323,12 +369,34 @@ async function callTool(
       const input = validateNoArgs(args);
       if (!input.ok) return toolError(`Invalid input: ${input.error}`);
       // The inbox shows "zuletzt abgeholt" from this; bookkeeping must never block reading answers.
-      waitUntil(recordPickup(env.DB, { id: connection.connectionId, label: connection.label }).catch(() => console.warn("pickup: record failed")));
-      const { answered, open } = await listForConnection(env.DB, connection.connectionId);
+      // The timestamp is taken before the read: an answer stored after it stays "waiting" in the history
+      // (an answer is never shown as picked up before it was read), and the marker is only written once the
+      // read succeeded, so a failed read cannot count as a pickup.
+      const pickedAt = Date.now();
+      const { answered, open, expired } = await listForConnection(env.DB, connection.connectionId);
+      waitUntil(recordPickup(env.DB, { id: connection.connectionId, label: connection.label }, pickedAt).catch(() => console.warn("pickup: record failed")));
+      const openItem = (i: Item) => ({
+        id: i.id,
+        question: i.question,
+        created_at: iso(i.createdAt),
+        ...(i.snoozedAt !== null ? { snoozed: true } : {}),
+        ...(i.deadlineAt !== null ? { deadline: iso(i.deadlineAt) } : {}),
+        ...(i.ifNoAnswer !== null ? { if_no_answer: i.ifNoAnswer } : {}),
+      });
       return toolOk({
         notice: INFORMATION_ONLY,
         answered: answered.map(publicItem),
-        open: open.map((i) => ({ id: i.id, question: i.question, created_at: iso(i.createdAt), ...(i.snoozedAt !== null ? { snoozed: true } : {}) })),
+        ...(answered.length > 0
+          ? { answered_note: "Once you have acted on an answer, call mark_done with its id and one sentence on what you did; the human sees that line." }
+          : {}),
+        open: open.map(openItem),
+        expired: expired.map((i) => ({ ...openItem(i), status: "expired" as const })),
+        ...(expired.length > 0
+          ? {
+              expired_note:
+                "These questions passed their deadline and can no longer be answered. Apply the fallback you announced in if_no_answer, then call withdraw.",
+            }
+          : {}),
       });
     }
     case "mark_done": {
@@ -336,9 +404,23 @@ async function callTool(
       if (!input.ok) return toolError(`Invalid input: ${input.error}`);
       const outcome = await markDone(env.DB, connection.connectionId, input.value.id, input.value.result);
       if (!outcome.ok) {
-        return outcome.reason === "not_found"
-          ? toolError("No such item.")
-          : toolError(`Cannot mark done: item is ${outcome.status}. Only answered items can be marked done.`);
+        if (outcome.reason === "not_found") return toolError("No such item.");
+        // A question that expired unanswered can never be 'done' (the table ties 'done' to an
+        // answer), but the agent still did something about it: keep that note and close it.
+        if (outcome.item && outcome.item.deadlineAt !== null && (isExpired(outcome.item, Date.now()) || outcome.item.status === "withdrawn")) {
+          const closed = await closeExpiredWithResult(env.DB, connection.connectionId, input.value.id, input.value.result);
+          if (closed.ok) {
+            return toolOk({
+              id: closed.item.id,
+              status: "withdrawn",
+              expired: true,
+              already_done: closed.alreadyApplied === true,
+              deadline: iso(closed.item.deadlineAt),
+              note: "The deadline passed without an answer, so the question could not be marked done; your note was recorded and the question withdrawn.",
+            });
+          }
+        }
+        return toolError(`Cannot mark done: item is ${outcome.status}. Only answered items can be marked done.`);
       }
       return toolOk({ id: outcome.item.id, status: "done", already_done: outcome.alreadyApplied === true });
     }
@@ -371,6 +453,8 @@ async function callTool(
         schedule: j.schedule,
         note: j.note,
         next_run_at: iso(j.nextRunAt),
+        action: j.action,
+        url: j.url,
         last_report_at: iso(j.lastReportAt),
         created: outcome.created,
       });

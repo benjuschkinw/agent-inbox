@@ -195,7 +195,7 @@ connection) and optionally the `grant:<connectionId>:*` keys in the `OAUTH_KV` n
 
 A new question (not an identical re-ask) sends a Web Push to every subscribed device: title "<connection label> is asking you"
 ("Urgent: <label> is asking you" for `urgent` questions), body "Tap to answer." (German with `UI_LANG = "de"`: "<label> fragt dich", "Dringend: ", "Tippen zum Antworten."). The question text is deliberately not part of it (lock screen). Tapping opens `/inbox`
-at that item.
+at that item. Once a day at 08:00 Europe/Berlin a reminder goes out if something has been waiting (see "Deadlines").
 
 The installed app reloads the list when you return to it (once the page is at least 30 s old) and when you tap a
 notification. A started answer (a selected option, a ticked box, typed text) survives the reload: it is kept in the
@@ -246,18 +246,40 @@ never submits: you review/edit and press "Send answers" yourself. The button is 
 
 Agents report long-running or recurring work themselves, so you see what runs in parallel.
 
-- `report_status` `{job, title, state, schedule?, note?, next_run_at?}`: upsert by a stable `job` key (1-64 chars of
+- `report_status` `{job, title, state, schedule?, note?, next_run_at?, action?, url?}`: upsert by a stable `job` key (1-64 chars of
   `A-Za-z0-9._-`). `state` is `running`, `ok`, `failed`, `waiting` or `paused`; `schedule` is free text (e.g. "daily 7:00");
   `next_run_at` is an ISO 8601 date-time with offset. Each call replaces the whole entry (omitted optional fields are cleared).
   No push notification is sent. Agents call it at the start and end of each run (the MCP `initialize` instructions say so).
+- `action` (max 200) is one sentence saying what **you** must do yourself, and `url` (max 500) is where to do it.
+  Agents set them only when you are actually needed; a later report without them clears them. `url` is checked against a strict
+  allow-list: an `https://` URL (valid, no credentials, host written as it is parsed), `codex://threads/<[0-9a-f-]{36}>`
+  (a Codex agent's own thread: session id = thread id) or `claude://code/...` / `claude://claude.ai/...`. Everything else
+  (`javascript:`, `data:`, `http:`, another host after `claude://`, non-ASCII, `"`, `<`, `>`, backslash, inner spaces) is
+  rejected with a tool error; surrounding whitespace is trimmed first, as for every other text field.
 - `clear_status` `{job}`: removes one of the caller's own jobs. A connection can only ever read, change or clear its own jobs.
 - Limits: 30 distinct jobs per connection (further new keys get a tool error until one is cleared), 600 reports per
-  connection and clock hour (counted in `job_report_usage`: numbers only). Jobs without a report for 30 days are deleted
-  by the daily Cron Trigger.
-- `/inbox` shows them on the "Running" tab, grouped by connection label, with state badge, schedule, "reported
-  X ago", "next run" and note. A job is marked **overdue** when `next_run_at` is more than 1 hour in the past and
-  **silent for X days** when the last report is older than 2 days and no `next_run_at` is set. Failed and
-  overdue jobs sort first. The history of answered/closed questions is now collapsed in a `<details>` block.
+  connection and clock hour (counted in `job_report_usage`: numbers only). Jobs without a report for 7 days (and no run still ahead) are deleted
+  by the daily Cron Trigger (an agent that reports again simply recreates the entry).
+- The "Running" tab has three groups instead of one list per agent. **Needs you** (top, full cards) holds every job with an
+  `action`, plus failed and overdue ones; each card shows the state badge, the title, the action sentence (fallback without
+  one: "Failed – look into the agent's chat" / "Run is overdue – check whether the agent is still running"), a link button
+  when `url` is set ("Open in Codex" / "Open in Claude" / "Open", `rel="noopener"` on https) and the agent's note
+  collapsed under "Details". **Runs without you** (below, a `<details>` collapsed by default with the count) lists everything
+  else as one line per job (badge, title, next run or last report), each a `<details>` revealing agent, note and link.
+  With nothing to do, the top reads "No job needs you right now." No script is needed for either group.
+  A job is marked **overdue** when `next_run_at` is more than 1 hour in the past.
+  **Resting (N)** (last, collapsed) holds what needs no human and is silent: an entry is resting when it is `paused` and has
+  not reported for more than 12 hours, **or** has not reported for more than 24 hours and has no `next_run_at` in the
+  future (a state of `running` does not exempt it: a run that stopped reporting is gone). Its rows say **silent for X hr**
+  (below 48 h) or **silent for X days**. One rule in `src/version.ts` (`isResting`), shared by the page, `listJobs` and
+  the page version, so an open page refreshes when an entry starts resting by time alone. Anything in "Needs you" never rests.
+  The tab counter `Running (N)` counts "Needs you" plus "Runs without you", not "Resting".
+  Rows in "Runs without you" and "Resting" have a **Remove** button (`POST /inbox/jobs/remove`, behind Access `/inbox/*`, same
+  Origin check and CSRF token as the other forms): it deletes that `(connection, job)` entry; if the agent reports again the
+  entry reappears. The same ranking (action first, then failed/overdue, then active before resting, then by
+  recency) decides which jobs survive the bound of 500 rows in `listJobs`: a job with an `action` is only ever displaced
+  by newer jobs that also carry one, never by failures or by healthy ones.
+- The history of answered/closed questions is on its own tab.
 
 ## Inbox: bulk answers, Later, dashboard
 
@@ -296,6 +318,42 @@ recommendation with its reason, and the matching option marked "Recommended".
 - **Later:** the checkbox "Later" parks a question (`items.snoozed_at`); "Bring back" on the Later tab brings it back.
   The status stays `open`, so agents are unaffected; `check_answers` marks such items with `snoozed: true`. A parked
   question can still be answered. Parked questions count only in the Later KPI, not in Open, Urgent or the per-agent counts.
+
+## Deadlines: questions expire, and a daily reminder
+
+`ask` takes two more optional fields so a question cannot rot silently:
+
+| Field | Meaning |
+| --- | --- |
+| `deadline` | ISO 8601 date-time **with offset or Z** (`2026-12-11T14:00:00+01:00`). Must be in the future and at most 60 days ahead. |
+| `if_no_answer` (max 200) | one sentence: what the agent does without an answer by then. Needs `deadline`. |
+
+- **Expired is derived, not stored** (`status = 'open' AND deadline_at <= now`), so nothing has to run when a deadline
+  passes: an expired question leaves "Open"/"Later" and appears in "History" as **Expired** with its deadline and the
+  `if_no_answer` sentence. You can no longer answer it, park it or bring it back — the page does not offer it and
+  the writes refuse it, so a page rendered before the deadline cannot answer afterwards (the summary then says "1
+  question had passed its deadline").
+- The open card shows "Due: Fri 11/12, 14:00" and "Without an answer: …"; a deadline within 24 hours is
+  emphasised. Both the expiry and that 24-hour threshold are part of the `/inbox/version` fingerprint, so an open page
+  reloads by itself when a question expires or its deadline moves close.
+- For the agent: `check_answers` returns expired questions in their own `expired` list (`status: "expired"`, `deadline`,
+  `if_no_answer`) plus a note. `withdraw` closes them as usual. `mark_done` also works, but a question that expired
+  unanswered can never become `done` (the table ties `done` to an answer): the note is stored as the result and the
+  question is withdrawn, so you see under "What the agent did with it" what happened; the tool answers
+  `status: "withdrawn", expired: true`. Until the agent closes them they keep counting against the 50 open-or-answered
+  items per connection. The deadline is **not** part of the dedupe fingerprint: an identical re-ask returns the queued
+  question with its stored deadline instead of asking you twice.
+- **Daily reminder:** one push at 08:00 Europe/Berlin when at least one question has been waiting longer than 20 hours
+  (open, not parked, not expired): title "3 questions are waiting for you", body "Oldest since Mon · Tap to answer." —
+  counts and a weekday only, no question text. The two Cron Triggers `0 6 * * *` and `0 7 * * *` cover summer and winter;
+  the Worker sends only when the Berlin hour is 8, so exactly one of them is the right one each day. Cron Triggers are
+  delivered at least once, so the Berlin day is additionally claimed in `reminder_log` before sending (rows older than a
+  week are deleted by the same code path); a repeated delivery stays silent.
+- **The reminder clock is Europe/Berlin, hard-coded**, whatever `UI_LANG` is: the two UTC crons only add up to 08:00
+  local in a UTC+1/UTC+2 zone. Another time zone therefore means changing `REMINDER_HOUR_BERLIN`/`src/time.ts`
+  **and** the crons in `wrangler.jsonc` together; a configurable hour with unchanged crons would silently send at the
+  wrong time. Displayed times follow the dictionary (`Messages.timeFormat` in `src/i18n.ts`), which is Berlin for both
+  languages.
 
 ## Manual deploy (instead of `npm run setup`)
 
@@ -339,11 +397,12 @@ Steps (Zero Trust dashboard, Access controls, Applications, Add, Self-hosted):
 - Dynamic client registration (`/oauth/register`) is open by design (connectors need it). It only writes KV records
   that expire. Bodies on `/oauth/register` and `/oauth/token` are capped at 16 KiB and registrations at 5 redirect URIs
   (512 chars each) and a 100-char client name; Limits in the Worker (Cloudflare WAF rules need your own zone and do not apply on workers.dev): 50 registrations per UTC day globally (each writes a KV key; Workers Free allows 1,000 KV writes/day), and 20 requests/min per IP on both paths via the `OAUTH_RATE_LIMITER` Rate Limiting binding (429 + Retry-After; skipped if the binding is missing).
-- Limits: 64 KiB request body, question 500 / context 6000 / option 200 / recommendation 300 / recommendation_reason 500 / why 1000 / tag 60 / result 2000 chars,
-  max 8 options, max 50 open-or-answered items per connection, max 200 new items per connection per rolling 24 hours
+- Limits: 64 KiB request body, question 500 / context 6000 / option 200 / recommendation 300 / recommendation_reason 500 / why 1000 / tag 60 / if_no_answer 200 / result 2000 chars,
+  max 8 options, deadline at most 60 days ahead, max 50 open-or-answered items per connection, max 200 new items per connection per rolling 24 hours
   (identical re-asks do not count). Answer form: 4000 characters.
-- Retention: a daily Cron Trigger (`17 3 * * *`, see `wrangler.jsonc`) deletes done/withdrawn items older than 90 days
-  and jobs without a report for 30 days.
+- Cron Triggers (`wrangler.jsonc`): `17 3 * * *` retention — deletes done/withdrawn items older than 90 days and jobs
+  without a report for 7 days and no run still ahead; `0 6 * * *` and `0 7 * * *` the daily reminder (see "Deadlines"). Any other schedule runs
+  retention, so a changed cron never drops the cleanup.
   Open and answered items are never purged. KV records expire by TTL.
 - The Access JWKS is cached for 10 minutes, refreshed single-flight with exponential backoff, and never used when
   older than 6 hours (the inbox then fails closed until the certs endpoint is reachable again).

@@ -121,6 +121,76 @@ describe("inbox page", () => {
     expect(await page("/inbox/connections", EN)).toContain("<h1>Connections</h1>");
     expect(await page("/inbox/connections", DE)).toContain("<h1>Verbindungen</h1>");
   });
+
+  it("words the three Running groups, the action fallbacks and the link labels in English", async () => {
+    const t = await makeStaticToken();
+    const now = Date.now();
+    const insert = env.DB.prepare(
+      `INSERT INTO jobs (connection_id, job, label, title, state, schedule, note, next_run_at, last_report_at, created_at, action, url)
+       VALUES (?1, ?2, 'i18n-jobs', ?3, ?4, NULL, NULL, ?5, ?6, ?6, ?7, ?8)`,
+    );
+    await env.DB.batch([
+      insert.bind("i18n-jobs", "asks", "Asking job", "waiting", null, now - 60_000, "Decide it yourself", "codex://threads/0199c4e0-7f1a-4c2b-9d3e-5a6b7c8d9e0f"),
+      insert.bind("i18n-jobs", "broken", "Broken job", "failed", null, now - 60_000, null, null),
+      insert.bind("i18n-jobs", "late", "Late job", "waiting", now - 2 * 3_600_000, now - 3 * 3_600_000, null, null),
+      insert.bind("i18n-jobs", "calm", "Calm job", "ok", now + 3 * 3_600_000, now - 60_000, null, "https://example.com/x"),
+      insert.bind("i18n-jobs", "resting", "Resting job", "paused", null, now - 13 * 3_600_000, null, null),
+    ]);
+    try {
+      const html = await page("/inbox?tab=laeuft", { ...staticEnv(t), UI_LANG: undefined });
+      expect(html).toContain("Needs you (3)");
+      expect(html).toContain("Runs without you (1)");
+      expect(html).toContain("Resting (1)");
+      expect(html).toContain("Failed – look into the agent&#39;s chat");
+      expect(html).toContain("Run is overdue – check whether the agent is still running");
+      expect(html).toContain(">Open in Codex</a>");
+      expect(html).toContain(">Open</a>");
+      expect(html).toContain("silent for 13 hr");
+      expect(html).toContain(">Remove</button>");
+      const german = await page("/inbox?tab=laeuft", { ...staticEnv(t), UI_LANG: "de" });
+      expect(german).toContain("Braucht dich (3)");
+      expect(german).toContain("Läuft ohne dich (1)");
+      expect(german).toContain("Ruht (1)");
+      expect(german).toContain("Fehler – im Chat des Agenten nachsehen");
+      expect(german).toContain(">In Codex öffnen</a>");
+      expect(german).toContain("seit 13 Std. still");
+    } finally {
+      await env.DB.prepare("DELETE FROM jobs WHERE connection_id = 'i18n-jobs'").run();
+    }
+  });
+
+  it("words deadlines, the expired badge and the lifecycle line in English", async () => {
+    const t = await makeStaticToken();
+    const now = Date.now();
+    const item = env.DB.prepare(
+      `INSERT INTO items (id, connection_id, label, question, context, fingerprint, status, answer, answered_at, created_at, deadline_at, if_no_answer)
+       VALUES (?1, 'i18n-items', 'i18n-items', ?2, 'c', ?1, ?3, ?4, ?5, ?6, ?7, ?8)`,
+    );
+    await env.DB.batch([
+      item.bind("b1b1b1b1-1111-4111-8111-111111111111", "Open with a deadline", "open", null, null, now - 3_600_000, now + 48 * 3_600_000, "I take the first option."),
+      item.bind("b2b2b2b2-2222-4222-8222-222222222222", "Expired question", "open", null, null, now - 26 * 3_600_000, now - 3_600_000, "I decided without you."),
+      item.bind("b3b3b3b3-3333-4333-8333-333333333333", "Answered and waiting", "answered", "yes", now - 30 * 3_600_000, now - 40 * 3_600_000, null, null),
+    ]);
+    try {
+      const open = await page("/inbox?tab=offen", { ...staticEnv(t), UI_LANG: undefined });
+      expect(open).toMatch(/<span class="due">Due: \w{3} \d{2}\/\d{2}, \d{2}:\d{2}<\/span>/);
+      expect(open).toContain("Without an answer: I take the first option.");
+      const history = await page("/inbox?tab=verlauf", { ...staticEnv(t), UI_LANG: undefined });
+      expect(history).toContain('<span class="badge badge-expired">Expired</span>');
+      expect(history).toContain("Due <span class=\"mono\">");
+      expect(history).toContain("No longer answerable.");
+      expect(history).toContain("Answer waiting to be picked up &middot; answered 30 hr ago &middot; the agent may not come back");
+      expect(await page("/inbox?tab=offen&exp=2", { ...staticEnv(t), UI_LANG: undefined })).toContain(
+        "2 questions had passed their deadline (in the history).",
+      );
+      const german = await page("/inbox?tab=verlauf", { ...staticEnv(t), UI_LANG: "de" });
+      expect(german).toContain('<span class="badge badge-expired">Verfallen</span>');
+      expect(german).toContain("Nicht mehr beantwortbar.");
+      expect(german).toContain("Antwort wartet auf Abholung &middot; beantwortet vor 30 Std.");
+    } finally {
+      await env.DB.prepare("DELETE FROM items WHERE connection_id = 'i18n-items'").run();
+    }
+  });
 });
 
 describe("served scripts and manifest", () => {

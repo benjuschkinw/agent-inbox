@@ -3,9 +3,12 @@ import { createExecutionContext, createScheduledController, waitOnExecutionConte
 import { env } from "cloudflare:workers";
 import worker from "../src/index";
 import type { Env } from "../src/env";
-import { listJobs, purgeStaleJobs, reportJob } from "../src/store";
-import { LIMITS } from "../src/validate";
-import { inboxPage, installFetchMock, makeStaticToken, panelOf, rpc, staticConnectionId, staticEnv, tool } from "./helpers";
+import { listJobs, purgeStaleJobs, reportJob, type Job } from "../src/store";
+import { messagesFor } from "../src/i18n";
+import { groupJobs, renderJobs } from "../src/ui";
+import { dashboardVersion } from "../src/version";
+import { LIMITS, validateReportStatus, type JobState } from "../src/validate";
+import { ORIGIN, call, cookieHeader, csrfSession, formBody, inboxPage, installFetchMock, ownerHeaders, makeStaticToken, panelOf, rpc, staticConnectionId, staticEnv, tool } from "./helpers";
 
 beforeAll(() => {
   installFetchMock();
@@ -23,13 +26,84 @@ type Agent = Awaited<ReturnType<typeof agent>>;
 const report = (a: Agent, args: Record<string, unknown> = {}) =>
   tool(a.token, "report_status", { job: "nightly", title: "Nightly-Backup", state: "ok", ...args }, a.env);
 
-async function insertJob(a: Agent, job: string, fields: { title: string; state?: string; lastReportAt?: number; nextRunAt?: number | null; schedule?: string | null; note?: string | null }) {
+async function insertJob(
+  a: Agent,
+  job: string,
+  fields: {
+    title: string;
+    state?: string;
+    lastReportAt?: number;
+    nextRunAt?: number | null;
+    schedule?: string | null;
+    note?: string | null;
+    action?: string | null;
+    url?: string | null;
+  },
+) {
   await env.DB.prepare(
-    `INSERT INTO jobs (connection_id, job, label, title, state, schedule, note, next_run_at, last_report_at, created_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)`,
+    `INSERT INTO jobs (connection_id, job, label, title, state, schedule, note, next_run_at, last_report_at, created_at, action, url)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)`,
   )
-    .bind(a.ref.id, job, a.ref.label, fields.title, fields.state ?? "ok", fields.schedule ?? null, fields.note ?? null, fields.nextRunAt ?? null, fields.lastReportAt ?? Date.now())
+    .bind(
+      a.ref.id,
+      job,
+      a.ref.label,
+      fields.title,
+      fields.state ?? "ok",
+      fields.schedule ?? null,
+      fields.note ?? null,
+      fields.nextRunAt ?? null,
+      fields.lastReportAt ?? Date.now(),
+      fields.action ?? null,
+      fields.url ?? null,
+    )
     .run();
+}
+
+/** A job row for the pure grouping/rendering functions (no database). */
+function job(fields: Partial<Job> & { title: string }): Job {
+  return {
+    connectionId: "c1",
+    label: "agent-1",
+    job: fields.title,
+    state: "ok" as JobState,
+    schedule: null,
+    note: null,
+    nextRunAt: null,
+    lastReportAt: Date.now(),
+    createdAt: Date.now(),
+    action: null,
+    url: null,
+    ...fields,
+  };
+}
+
+/** The pure render functions take a dictionary; the suite asserts the German copy (UI_LANG=de). */
+const DE = messagesFor("de");
+
+const THREAD = "0199c4e0-7f1a-4c2b-9d3e-5a6b7c8d9e0f";
+
+/** The "Läuft" panel split at the collapsed "Läuft ohne dich" group. */
+function laeuft(html: string): { needsYou: string; quiet: string } {
+  const panel = panelOf(html, "laeuft");
+  const at = panel.indexOf('<details class="quiet">');
+  return at === -1 ? { needsYou: panel, quiet: "" } : { needsYou: panel.slice(0, at), quiet: panel.slice(at) };
+}
+
+/** The card of one job in "Braucht dich". */
+function card(html: string, title: string): string {
+  const { needsYou } = laeuft(html);
+  const at = needsYou.indexOf(title);
+  expect(at, `card ${title}`).toBeGreaterThan(-1);
+  return needsYou.slice(needsYou.lastIndexOf("<article", at), needsYou.indexOf("</article>", at));
+}
+
+/** The row of one job in "Läuft ohne dich". */
+function row(html: string, title: string): string {
+  const { quiet } = laeuft(html);
+  const at = quiet.indexOf(title);
+  expect(at, `row ${title}`).toBeGreaterThan(-1);
+  return quiet.slice(quiet.lastIndexOf('<details class="jrow">', at), quiet.indexOf("\n</details>", at));
 }
 
 describe("tools and instructions", () => {
@@ -67,6 +141,309 @@ describe("report_status validation", () => {
     }
     expect((await report(a, { bogus: 1 })).text).toMatch(/unknown argument/);
     expect((await tool(a.token, "clear_status", { job: "a b" }, a.env)).isError).toBe(true);
+  });
+
+  it("checks action like the other texts", async () => {
+    const a = await agent();
+    expect((await report(a, { action: "x".repeat(LIMITS.jobAction + 1) })).text).toMatch(/action is too long/);
+    expect((await report(a, { action: "   " })).text).toMatch(/action must not be empty/);
+    expect((await report(a, { action: "Bitte\u0007prüfen" })).text).toMatch(/control characters/);
+    expect((await report(a, { action: 5 })).text).toMatch(/action must be a string/);
+    const ok = await report(a, { action: `  Im Thread antworten  ` });
+    expect(ok.data.action).toBe("Im Thread antworten"); // trimmed like the other fields
+  });
+
+  it("takes only allow-listed url schemes", () => {
+    const base = { job: "j", title: "t", state: "ok" } as const;
+    const check = (url: unknown) => validateReportStatus({ ...base, url });
+    for (const url of [
+      "https://example.com",
+      "https://example.com/pr/42?x=1&y=2#top",
+      "https://inbox.example.workers.dev/inbox?tab=laeuft",
+      `codex://threads/${THREAD}`,
+      `codex://threads/${"-".repeat(36)}`, // the id pattern is [0-9a-f-]{36}
+      "claude://code/session/abc-123",
+      "claude://claude.ai/chat/abc-123",
+    ]) {
+      const result = check(url);
+      expect(result.ok, `${url}: ${result.ok ? "" : result.error}`).toBe(true);
+      if (result.ok) expect(result.value.url).toBe(url);
+    }
+    for (const url of [
+      "javascript:alert(1)",
+      "javascript:alert(1)//https://example.com",
+      "data:text/html,<script>alert(1)</script>",
+      "data:text/html;base64,PHNjcmlwdD4=",
+      "vbscript:msgbox(1)",
+      "file:///etc/passwd",
+      "http://example.com",
+      "HTTPS://example.com",
+      "hTTps://example.com",
+      "https://user:pw@example.com/",
+      "https://user@example.com/",
+      "https://",
+      "https:///path",
+      "//example.com",
+      "/inbox?tab=laeuft",
+      "example.com",
+      "codex://threads/bad",
+      "codex://threads/",
+      `codex://threads/${THREAD}/extra`,
+      `codex://threads/${THREAD.toUpperCase()}`,
+      `codex://evil/${THREAD}`,
+      `codex://threads/${THREAD.slice(0, 35)}z`,
+      "claude://evil/x",
+      "claude://code",
+      "claude://code.evil/x",
+      "claude://claude.ai.evil/x",
+      "claude://claude.ai@evil/x",
+      "claude:evil",
+      `https://example.com/" onmouseover="x`,
+      "https://example.com/<script>",
+      "https://exa mple.com",
+      "https://example.com/ä", // non-ASCII: percent-encode it
+      "https://example.com/a\\b",
+      `https://example.com/${"a".repeat(LIMITS.jobUrl)}`,
+      "",
+      "   ",
+      5,
+      true,
+    ]) {
+      const result = check(url);
+      expect(result.ok, String(url)).toBe(false);
+    }
+    // Both fields are optional and independent of each other.
+    expect(validateReportStatus(base)).toMatchObject({ ok: true, value: { action: null, url: null } });
+    expect(validateReportStatus({ ...base, url: null, action: null })).toMatchObject({ ok: true, value: { action: null, url: null } });
+  });
+});
+
+describe("action and url (what to do, where)", () => {
+  it("stores both, returns them and clears them on the next report without them", async () => {
+    const a = await agent();
+    const first = await report(a, {
+      state: "waiting",
+      note: "wartet auf eine Entscheidung",
+      action: "Im Codex-Thread entscheiden",
+      url: `codex://threads/${THREAD}`,
+    });
+    expect(first.isError, first.text).toBe(false);
+    expect(first.data).toMatchObject({ action: "Im Codex-Thread entscheiden", url: `codex://threads/${THREAD}` });
+    const stored = await env.DB.prepare("SELECT action, url FROM jobs WHERE connection_id = ?1 AND job = 'nightly'")
+      .bind(a.ref.id)
+      .first<{ action: string | null; url: string | null }>();
+    expect(stored).toEqual({ action: "Im Codex-Thread entscheiden", url: `codex://threads/${THREAD}` });
+
+    // A report replaces the whole entry: leaving them out means "he is not needed any more".
+    const second = await report(a, { state: "ok" });
+    expect(second.data).toMatchObject({ action: null, url: null });
+    expect(
+      await env.DB.prepare("SELECT action, url FROM jobs WHERE connection_id = ?1 AND job = 'nightly'").bind(a.ref.id).first(),
+    ).toEqual({ action: null, url: null });
+    const { html } = await inboxPage(undefined, "laeuft");
+    expect(panelOf(html, "laeuft")).not.toContain(THREAD);
+  });
+
+  it("keeps jobs with an action in the bounded list; inside that group only recency counts", async () => {
+    const now = Date.now();
+    const stmt = env.DB.prepare(
+      `INSERT INTO jobs (connection_id, job, label, title, state, schedule, note, next_run_at, last_report_at, created_at, action, url)
+       VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, ?6, ?6, ?7, NULL)`,
+    );
+    const rows = [
+      // The oldest job of all, but it asked him to act: no amount of newer failures may push it out.
+      stmt.bind("needs-oldaction", "ask", "needs-oldaction", "alt, braucht dich", "ok", now - 20 * DAY, "Bitte im Thread antworten"),
+      // The newest one with an action, and in a harmless state: older failures with an action must not outrank it.
+      stmt.bind("needs-newaction", "ask", "needs-newaction", "neu, braucht dich", "ok", now, "Bitte freigeben"),
+    ];
+    for (let i = 0; i < 520; i++) {
+      rows.push(stmt.bind(`needs-${Math.floor(i / 30)}`, `j${i}`, "needs", "gesund", i % 2 === 0 ? "failed" : "ok", now - i - 1, null));
+    }
+    for (let i = 0; i < 60; i++) {
+      rows.push(stmt.bind(`needs-mid-${Math.floor(i / 30)}`, `m${i}`, "needs-mid", "mittel", "failed", now - 10 * DAY - i, "Bitte ansehen"));
+    }
+    await env.DB.batch(rows);
+    const listed = await listJobs(env.DB, now);
+    const mine = listed.filter((j) => j.connectionId.startsWith("needs"));
+    await env.DB.prepare("DELETE FROM jobs WHERE connection_id LIKE 'needs%'").run(); // before the assertions: a failure must not leave 500+ rows behind
+    expect(listed.length).toBe(500);
+    const withAction = mine.filter((j) => j.action !== null);
+    expect(withAction).toHaveLength(62); // all of them survived the bound
+    expect(mine.slice(0, 62).every((j) => j.action !== null)).toBe(true); // ahead of every failure without one
+    // Inside the group with an action, recency decides; the state does not.
+    expect(withAction.map((j) => j.lastReportAt)).toEqual([...withAction.map((j) => j.lastReportAt)].sort((x, y) => y - x));
+    expect(withAction[0]!.title).toBe("neu, braucht dich");
+    expect(withAction[withAction.length - 1]!.title).toBe("alt, braucht dich");
+  });
+
+  it("moves the page version, so an open inbox picks up a new action or link", async () => {
+    const a = await agent();
+    const v0 = await dashboardVersion(env as never);
+    // The way it really happens: a report. It writes last_report_at along with the two fields.
+    expect((await report(a, { job: "vers", title: "Versions-Job" })).isError).toBe(false);
+    const v1 = await dashboardVersion(env as never);
+    expect(v1).not.toBe(v0);
+    expect((await report(a, { job: "vers", title: "Versions-Job", action: "Bitte im Thread antworten" })).isError).toBe(false);
+    const v2 = await dashboardVersion(env as never);
+    expect(v2).not.toBe(v1);
+
+    // And directly in the database, without a new report: presence, length and the cheap checksum
+    // (first and last character) carry a changed sentence or link of the same length too.
+    const set = async (column: "action" | "url", value: string | null) =>
+      env.DB.prepare(`UPDATE jobs SET ${column} = ?1 WHERE connection_id = ?2 AND job = 'vers'`).bind(value, a.ref.id).run();
+    await set("action", "Bitte im Thread antworten!");
+    const v3 = await dashboardVersion(env as never);
+    expect(v3).not.toBe(v2);
+    await set("action", "Bitte im Thread antworten?"); // same length, different last character
+    const v4 = await dashboardVersion(env as never);
+    expect(v4).not.toBe(v3);
+    await set("url", `codex://threads/${THREAD}`);
+    const v5 = await dashboardVersion(env as never);
+    expect(v5).not.toBe(v4);
+    await set("url", `codex://threads/${THREAD.slice(0, 35)}a`); // same length, different last character
+    expect(await dashboardVersion(env as never)).not.toBe(v5);
+    await set("url", null);
+    expect(await dashboardVersion(env as never)).toBe(v4);
+  });
+});
+
+describe("grouping of the Läuft tab", () => {
+  const now = 1_800_000_000_000;
+
+  it("sorts an asked action first, then failures, then overdue runs, and keeps the rest out", () => {
+    const jobs = [
+      job({ title: "ruhig", lastReportAt: now - 60_000 }),
+      job({ title: "spät", state: "waiting", nextRunAt: now - 2 * HOUR, lastReportAt: now - 3 * HOUR }),
+      job({ title: "kaputt", state: "failed", lastReportAt: now - 10 * 60_000 }),
+      job({ title: "fragt-alt", action: "Bitte entscheiden", lastReportAt: now - 2 * DAY }),
+      job({ title: "fragt-neu", state: "running", action: "Bitte freigeben", lastReportAt: now - 60_000 }),
+      job({ title: "knapp-spät", state: "waiting", nextRunAt: now - 30 * 60_000, lastReportAt: now - 30_000 }),
+      job({ title: "pausiert", state: "paused", lastReportAt: now - 5 * DAY }),
+    ];
+    const { needsYou, quiet, resting } = groupJobs(jobs, now);
+    expect(needsYou.map((v) => v.job.title)).toEqual(["fragt-neu", "fragt-alt", "kaputt", "spät"]);
+    expect(quiet.map((v) => v.job.title)).toEqual(["knapp-spät", "ruhig"]);
+    expect(resting.map((v) => v.job.title)).toEqual(["pausiert"]);
+  });
+
+  it("moves an entry to 'Ruht' by the one rule: paused 12 h, or silent 24 h without a future next run", () => {
+    const titles = (jobs: Job[]) => {
+      const g = groupJobs(jobs, now);
+      return { quiet: g.quiet.map((v) => v.job.title), resting: g.resting.map((v) => v.job.title) };
+    };
+    const g = titles([
+      job({ title: "pause-11h", state: "paused", lastReportAt: now - 11 * HOUR }),
+      job({ title: "pause-13h", state: "paused", lastReportAt: now - 13 * HOUR }),
+      job({ title: "still-23h", state: "waiting", lastReportAt: now - 23 * HOUR }),
+      job({ title: "still-25h", state: "waiting", lastReportAt: now - 25 * HOUR }),
+      job({ title: "running-25h", state: "running", lastReportAt: now - 25 * HOUR }),
+      job({ title: "geplant-25h", state: "ok", lastReportAt: now - 25 * HOUR, nextRunAt: now + HOUR }),
+      job({ title: "pause-geplant-13h", state: "paused", lastReportAt: now - 13 * HOUR, nextRunAt: now + HOUR }),
+      job({ title: "pause-alt-geplant", state: "paused", lastReportAt: now - 30 * HOUR, nextRunAt: now + HOUR }),
+      job({ title: "verpasst-knapp-25h", state: "waiting", lastReportAt: now - 25 * HOUR, nextRunAt: now - 30 * 60_000 }),
+    ]);
+    expect(g.quiet.sort()).toEqual(["geplant-25h", "pause-11h", "still-23h"].sort());
+    expect(g.resting.sort()).toEqual(["pause-13h", "pause-alt-geplant", "pause-geplant-13h", "running-25h", "still-25h", "verpasst-knapp-25h"].sort());
+  });
+
+  it("never rests an entry that needs him, however silent", () => {
+    const g = groupJobs(
+      [
+        job({ title: "fragt", state: "paused", action: "Bitte", lastReportAt: now - 9 * DAY }),
+        job({ title: "kaputt", state: "failed", lastReportAt: now - 9 * DAY }),
+        job({ title: "spät", state: "waiting", nextRunAt: now - 5 * HOUR, lastReportAt: now - 9 * DAY }),
+      ],
+      now,
+    );
+    expect(g.needsYou).toHaveLength(3);
+    expect(g.resting).toHaveLength(0);
+  });
+
+  it("counts an action as needing him in every state, also in 'ok'", () => {
+    for (const state of ["running", "ok", "failed", "waiting", "paused"] as JobState[]) {
+      const { needsYou } = groupJobs([job({ title: state, state, action: "Bitte prüfen" })], now);
+      expect(needsYou.map((v) => v.job.title), state).toEqual([state]);
+    }
+  });
+});
+
+describe("rendering of the Läuft panel", () => {
+  const now = 1_800_000_000_000;
+
+  it("says so when nothing needs him and collapses the rest with a count", () => {
+    const html = renderJobs(DE, [job({ title: "A", lastReportAt: now - 60_000 }), job({ title: "B", state: "running", lastReportAt: now - 60_000 })], now, "tok");
+    expect(html).toContain("Gerade braucht dich kein Job.");
+    expect(html).not.toContain("Braucht dich");
+    expect(html).toContain('<details class="quiet">\n<summary>Läuft ohne dich (2)</summary>');
+    expect(html).not.toContain("<article");
+    expect((html.match(/<details class="jrow">/g) ?? []).length).toBe(2);
+  });
+
+  it("renders 'Ruht' as its own collapsed group last, with the hint and a remove form, and keeps the others free of it", () => {
+    const html = renderJobs(
+      DE,
+      [
+        job({ title: "Aktiv", lastReportAt: now - 60_000 }),
+        job({ title: "Pausiert", state: "paused", lastReportAt: now - 13 * HOUR, note: "Runde fertig" }),
+        job({ title: "Vergessen", state: "waiting", lastReportAt: now - 3 * DAY }),
+      ],
+      now,
+      "tok",
+    );
+    expect(html).toContain('<details class="quiet">\n<summary>Läuft ohne dich (1)</summary>');
+    expect(html).toContain('<details class="quiet ruht">\n<summary>Ruht (2)</summary>');
+    expect(html.indexOf("Läuft ohne dich")).toBeLessThan(html.indexOf("Ruht ("));
+    expect(html.indexOf("Ruht (")).toBeLessThan(html.indexOf("Pausiert"));
+    expect(html.slice(html.indexOf("Läuft ohne dich"), html.indexOf("Ruht ("))).not.toContain("Pausiert");
+    expect(html).toContain("seit 13 Std. still");
+    expect(html).toContain("seit 3 Tagen still");
+    expect((html.match(/action="\/inbox\/jobs\/remove"/g) ?? []).length).toBe(3); // active and resting rows, never cards
+    expect(html).toContain('<input type="hidden" name="csrf" value="tok"><input type="hidden" name="connection" value="c1"><input type="hidden" name="job" value="Pausiert">');
+    expect(html).toContain(">Entfernen</button>");
+  });
+
+  it("names the target app of the link and sets rel only on https", () => {
+    const cases: [string, string, boolean][] = [
+      [`codex://threads/${THREAD}`, "In Codex öffnen", false],
+      ["claude://code/session/abc", "In Claude öffnen", false],
+      ["claude://claude.ai/chat/abc", "In Claude öffnen", false],
+      ["https://github.com/example/repo/pull/30", "Öffnen", true],
+    ];
+    for (const [url, label, https] of cases) {
+      const html = renderJobs(DE, [job({ title: "T", action: "Bitte entscheiden", url })], now, "tok");
+      expect(html).toContain(`<a class="open" href="${url}"${https ? ' rel="noopener"' : ""}>${label}</a>`);
+      expect(html.includes('rel="noopener"'), url).toBe(https);
+    }
+  });
+
+  it("escapes the action and the link, and falls back when no action was given", () => {
+    const html = renderJobs(
+      DE,
+      [
+        job({
+          title: "<b>Titel</b>",
+          state: "failed",
+          action: `<script>alert('x')</script> & "weiter"`,
+          url: "https://example.com/?a=1&b='x'",
+          note: "</p><svg onload=alert(1)>",
+        }),
+        job({ title: "Still", state: "waiting", nextRunAt: now - 2 * HOUR, note: "kein Lauf" }),
+      ],
+      now,
+      "tok",
+    );
+    expect(html).not.toMatch(/<script|<svg|<b>/);
+    expect(html).toContain("&#60;script&#62;alert(&#39;x&#39;)&#60;/script&#62; &#38; &#34;weiter&#34;");
+    expect(html).toContain('href="https://example.com/?a=1&#38;b=&#39;x&#39;"');
+    expect(html).toContain("Braucht dich (2)");
+    expect(html).toContain("Lauf ist überfällig – prüfen, ob der Agent noch läuft"); // no action reported
+    expect(html).not.toMatch(/\sstyle=/);
+  });
+
+  it("prefers a reported action over the failure fallback", () => {
+    const html = renderJobs(DE, [job({ title: "T", state: "failed", action: "Log in Codex ansehen" })], now, "tok");
+    expect(html).toContain('<p class="do">Log in Codex ansehen</p>');
+    expect(html).not.toContain("im Chat des Agenten nachsehen");
   });
 });
 
@@ -143,7 +520,7 @@ describe("caps and budget", () => {
     const a = await agent();
     const results = await Promise.all(
       Array.from({ length: LIMITS.maxJobsPerConnection + 6 }, (_, i) =>
-        reportJob(env.DB, a.ref, { job: `c-${i}`, title: "t", state: "ok", schedule: null, note: null, nextRunAt: null }),
+        reportJob(env.DB, a.ref, { job: `c-${i}`, title: "t", state: "ok", schedule: null, note: null, nextRunAt: null, action: null, url: null }),
       ),
     );
     expect(results.filter((r) => r.kind === "stored")).toHaveLength(LIMITS.maxJobsPerConnection);
@@ -152,7 +529,7 @@ describe("caps and budget", () => {
 
   it("rate-limits reports per connection and hour bucket", async () => {
     const a = await agent();
-    const input = { job: "busy", title: "t", state: "running" as const, schedule: null, note: null, nextRunAt: null };
+    const input = { job: "busy", title: "t", state: "running" as const, schedule: null, note: null, nextRunAt: null, action: null, url: null };
     const now = Date.now();
     for (let i = 0; i < LIMITS.reportBudget; i++) {
       expect((await reportJob(env.DB, a.ref, input, now)).kind).toBe("stored");
@@ -171,13 +548,37 @@ describe("caps and budget", () => {
 describe("retention of jobs", () => {
   const exists = async (a: Agent, job: string) => (await env.DB.prepare("SELECT 1 AS x FROM jobs WHERE connection_id = ?1 AND job = ?2").bind(a.ref.id, job).first()) !== null;
 
-  it("purges jobs without a report for 30 days, keeps fresher ones", async () => {
+  it("purges jobs without a report for 7 days, keeps fresher ones", async () => {
     const a = await agent();
-    await insertJob(a, "old", { title: "alt", lastReportAt: Date.now() - 31 * DAY });
-    await insertJob(a, "fresh", { title: "frisch", lastReportAt: Date.now() - 29 * DAY });
+    await insertJob(a, "old", { title: "alt", lastReportAt: Date.now() - 8 * DAY });
+    await insertJob(a, "fresh", { title: "frisch", lastReportAt: Date.now() - 6 * DAY });
     expect(await purgeStaleJobs(env.DB)).toBeGreaterThanOrEqual(1);
     expect(await exists(a, "old")).toBe(false);
     expect(await exists(a, "fresh")).toBe(true);
+  });
+
+  it("keeps a silent job whose next run is still ahead, purges one whose next run has passed", async () => {
+    const a = await agent();
+    await insertJob(a, "monthly", { title: "monatlich", lastReportAt: Date.now() - 20 * DAY, nextRunAt: Date.now() + 10 * DAY });
+    await insertJob(a, "missed", { title: "verpasst", lastReportAt: Date.now() - 20 * DAY, nextRunAt: Date.now() - DAY });
+    await purgeStaleJobs(env.DB);
+    expect(await exists(a, "monthly")).toBe(true);
+    expect(await exists(a, "missed")).toBe(false);
+  });
+
+  it("purge boundary on next_run_at with a fixed clock: NULL, past and equal go, future stays", async () => {
+    const a = await agent();
+    const now = 1_800_000_000_000;
+    const old = now - 20 * DAY;
+    await insertJob(a, "b-null", { title: "n", lastReportAt: old, nextRunAt: null });
+    await insertJob(a, "b-past", { title: "p", lastReportAt: old, nextRunAt: now - 1 });
+    await insertJob(a, "b-equal", { title: "e", lastReportAt: old, nextRunAt: now });
+    await insertJob(a, "b-future", { title: "f", lastReportAt: old, nextRunAt: now + 1 });
+    await purgeStaleJobs(env.DB, now);
+    expect(await exists(a, "b-null")).toBe(false);
+    expect(await exists(a, "b-past")).toBe(false);
+    expect(await exists(a, "b-equal")).toBe(false);
+    expect(await exists(a, "b-future")).toBe(true);
   });
 
   it("runs from the Cron Trigger handler", async () => {
@@ -229,7 +630,7 @@ describe("inbox 'Läuft gerade'", () => {
     expect(html).not.toMatch(/\sstyle=/);
   });
 
-  it("flags overdue and stale jobs and sorts failed/overdue first within a group", async () => {
+  it("puts failed and overdue jobs into 'Braucht dich' with a what-to-do line, the quiet ones below", async () => {
     const a = await agent();
     const now = Date.now();
     await insertJob(a, "calm", { title: "Zzz-Ruhig", state: "ok", lastReportAt: now - 10 * 60_000, nextRunAt: now + HOUR });
@@ -239,22 +640,47 @@ describe("inbox 'Läuft gerade'", () => {
     await insertJob(a, "stale-but-planned", { title: "Vvv-Geplant", state: "ok", lastReportAt: now - 3 * DAY, nextRunAt: now + DAY });
     await insertJob(a, "broken", { title: "Uuu-Kaputt", state: "failed", lastReportAt: now - HOUR });
     const { html } = await inboxPage(undefined, "laeuft");
-    const article = (title: string) => {
-      const start = html.indexOf(title);
-      expect(start, title).toBeGreaterThan(-1);
-      return html.slice(html.lastIndexOf("<article", start), html.indexOf("</article>", start));
-    };
-    expect(article("Yyy-Ueberfaellig")).toContain("überfällig");
-    expect(article("Xxx-Knapp")).not.toContain("überfällig"); // only 30 min late
-    expect(article("Www-Veraltet")).toContain("seit 3 Tagen still");
-    expect(article("Vvv-Geplant")).not.toContain("Tagen still");
-    expect(article("Zzz-Ruhig")).not.toContain("überfällig");
-    expect(article("Uuu-Kaputt")).toContain("job-alert");
-    // Within the group: failed and overdue (by recency of report) before the others.
-    const pos = (t: string) => html.indexOf(t);
-    expect(pos("Uuu-Kaputt")).toBeLessThan(pos("Zzz-Ruhig"));
-    expect(pos("Yyy-Ueberfaellig")).toBeLessThan(pos("Zzz-Ruhig"));
-    expect(pos("Yyy-Ueberfaellig")).toBeLessThan(pos("Xxx-Knapp"));
+    // Needs him: the overdue one and the failed one, each with the fallback sentence and the flag.
+    expect(card(html, "Yyy-Ueberfaellig")).toContain("überfällig");
+    expect(card(html, "Yyy-Ueberfaellig")).toContain("Lauf ist überfällig – prüfen, ob der Agent noch läuft");
+    expect(card(html, "Uuu-Kaputt")).toContain("job-alert");
+    expect(card(html, "Uuu-Kaputt")).toContain("Fehler – im Chat des Agenten nachsehen");
+    // Runs without him: compact rows, no attention flags on the merely late or planned ones.
+    expect(row(html, "Xxx-Knapp")).not.toContain("überfällig"); // only 30 min late
+    expect(row(html, "Www-Veraltet")).toContain("seit 3 Tagen still");
+    expect(row(html, "Vvv-Geplant")).not.toContain("Tagen still");
+    expect(row(html, "Zzz-Ruhig")).not.toContain("überfällig");
+    expect(row(html, "Zzz-Ruhig")).toMatch(/<span class="jn">in (1 Std\.|59 Min\.)<\/span>/); // an hour from now
+
+    expect(row(html, "Www-Veraltet")).toContain('<span class="jn">vor 3 Tagen</span>');
+    // Everything that needs him stands above everything that does not.
+    const panel = panelOf(html, "laeuft");
+    const pos = (t: string) => panel.indexOf(t);
+    for (const quiet of ["Zzz-Ruhig", "Xxx-Knapp", "Www-Veraltet", "Vvv-Geplant"]) {
+      expect(pos("Uuu-Kaputt"), quiet).toBeLessThan(pos(quiet));
+      expect(pos("Yyy-Ueberfaellig"), quiet).toBeLessThan(pos(quiet));
+    }
+  });
+
+  it("shows a reported action with its link in 'Braucht dich'", async () => {
+    const a = await agent();
+    const r = await report(a, {
+      job: "codex-run",
+      title: "Review von PR 42",
+      state: "waiting",
+      note: "wartet seit 10 Minuten",
+      action: "Im Codex-Thread entscheiden, ob der Fix gemergt wird",
+      url: `codex://threads/${THREAD}`,
+    });
+    expect(r.isError, r.text).toBe(false);
+    const { html } = await inboxPage(undefined, "laeuft");
+    const own = card(html, "Review von PR 42");
+    expect(own).toContain('<p class="do">Im Codex-Thread entscheiden, ob der Fix gemergt wird</p>');
+    expect(own).toContain(`<a class="open" href="codex://threads/${THREAD}">In Codex öffnen</a>`);
+    // The agent's note is kept, but collapsed.
+    expect(own).toContain("<details><summary>Details</summary>");
+    expect(own).toContain("wartet seit 10 Minuten");
+    expect(laeuft(html).quiet).not.toContain("Review von PR 42");
   });
 
   it("shows jobs only on their own tab, next to the open-question tab with its bulk form", async () => {
@@ -292,7 +718,7 @@ describe("bounded job list", () => {
       rows.push(stmt.bind(`bounded-${Math.floor(i / 30)}`, `j${i}`, "bounded", "gesund", "ok", null, now - i));
     }
     await env.DB.batch(rows);
-    const listed = await listJobs(env.DB, now - HOUR);
+    const listed = await listJobs(env.DB, now);
     expect(listed.length).toBe(500);
     // Other tests may leave their own jobs behind; what matters is that the two oldest ones
     // needing attention are listed although 500+ healthy jobs were reported after them.
@@ -311,5 +737,139 @@ describe("time display", () => {
     expect(html).toContain("Nächster Lauf: 15.01.2027, 12:00 Uhr"); // CET = UTC+1
     expect(html).toContain("Nächster Lauf: 01.07.2027, 12:00 Uhr"); // CEST = UTC+2
     expect(html).not.toContain(" UTC");
+  });
+});
+
+describe("Ruht: counter, version, bounded list and removal", () => {
+  const clearAll = () => env.DB.prepare("DELETE FROM jobs").run();
+  const exists = async (connection: string, job: string) => (await env.DB.prepare("SELECT 1 AS x FROM jobs WHERE connection_id = ?1 AND job = ?2").bind(connection, job).first()) !== null;
+
+  it("counts only 'Braucht dich' and 'Läuft ohne dich' in the tab, not 'Ruht'", async () => {
+    await clearAll();
+    const a = await agent();
+    const now = Date.now();
+    await insertJob(a, "fails", { title: "Kaputt-Job", state: "failed", lastReportAt: now - 5 * DAY });
+    await insertJob(a, "active", { title: "Aktiv-Job", lastReportAt: now - HOUR });
+    await insertJob(a, "paused", { title: "Pause-Job", state: "paused", lastReportAt: now - 13 * HOUR });
+    await insertJob(a, "forgotten", { title: "Vergessen-Job", state: "waiting", lastReportAt: now - 3 * DAY });
+    const { html } = await inboxPage(undefined, "laeuft");
+    expect(html).toMatch(/data-tab="laeuft">Läuft \(2\)</);
+    expect(html).toContain("Ruht (2)");
+    await clearAll();
+  });
+
+  it("moves the page version when an entry starts resting by time alone", async () => {
+    await clearAll();
+    const a = await agent();
+    const now = Date.now();
+    const at = (t: number) => dashboardVersion(env as never, t);
+    await insertJob(a, "p", { title: "Pause", state: "paused", lastReportAt: now });
+    expect(await at(now + 11 * HOUR)).toBe(await at(now + 11 * HOUR + 60_000));
+    expect(await at(now + 11 * HOUR)).not.toBe(await at(now + 13 * HOUR));
+    await clearAll();
+    await insertJob(a, "s", { title: "Still", state: "waiting", lastReportAt: now });
+    expect(await at(now + 23 * HOUR)).not.toBe(await at(now + 25 * HOUR));
+    await clearAll();
+    // A future next run keeps it active, so crossing 24 h changes nothing until that run is itself past.
+    await insertJob(a, "f", { title: "Geplant", state: "ok", lastReportAt: now, nextRunAt: now + 40 * HOUR });
+    expect(await at(now + 23 * HOUR)).toBe(await at(now + 25 * HOUR));
+    await clearAll();
+  });
+
+  it("never lets resting entries push an active job out of the bounded list", async () => {
+    await clearAll();
+    const now = Date.now();
+    const stmt = env.DB.prepare(
+      `INSERT INTO jobs (connection_id, job, label, title, state, schedule, note, next_run_at, last_report_at, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, ?6, ?6)`,
+    );
+    const rows = [stmt.bind("rest-a", "active", "rest", "aktiv", "ok", now - 20 * HOUR)];
+    for (let i = 0; i < 520; i++) rows.push(stmt.bind(`rest-${Math.floor(i / 30)}`, `p${i}`, "rest", "ruht", "paused", now - 13 * HOUR - i));
+    await env.DB.batch(rows);
+    const listed = await listJobs(env.DB, now);
+    await clearAll();
+    expect(listed.length).toBe(500);
+    expect(listed[0]!.job).toBe("active");
+  });
+
+  it("ranks by recency alone inside 'Braucht dich', whether or not the entry is silent", async () => {
+    await clearAll();
+    const now = Date.now();
+    const stmt = env.DB.prepare(
+      `INSERT INTO jobs (connection_id, job, label, title, state, schedule, note, next_run_at, last_report_at, created_at, action)
+       VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, ?6, ?6, 'Bitte')`,
+    );
+    const rows = [stmt.bind("act-a", "newer", "act", "neuer", "paused", now - 13 * HOUR)];
+    for (let i = 0; i < 500; i++) rows.push(stmt.bind(`act-${Math.floor(i / 30)}`, `r${i}`, "act", "aktiv", "running", now - 20 * HOUR - i));
+    await env.DB.batch(rows);
+    const listed = await listJobs(env.DB, now);
+    await clearAll();
+    expect(listed[0]!.job).toBe("newer");
+    expect(listed.length).toBe(500);
+  });
+
+  describe("POST /inbox/jobs/remove", () => {
+    async function remove(
+      fields: Record<string, string>,
+      session: Awaited<ReturnType<typeof csrfSession>>,
+      options: { origin?: string | null; access?: boolean } = {},
+    ) {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: cookieHeader(session.cookies),
+        ...(options.access === false ? {} : await ownerHeaders()),
+      };
+      if (options.origin !== null) headers.Origin = options.origin ?? ORIGIN;
+      return call("/inbox/jobs/remove", { method: "POST", headers, body: formBody(fields) });
+    }
+
+    it("removes exactly the named (connection, job) pair and shows the notice", async () => {
+      const a = await agent();
+      const b = await agent();
+      await insertJob(a, "same", { title: "Weg", state: "paused", lastReportAt: Date.now() - 13 * HOUR });
+      await insertJob(a, "other", { title: "Bleibt", lastReportAt: Date.now() });
+      await insertJob(b, "same", { title: "Fremd", lastReportAt: Date.now() });
+      const session = await csrfSession();
+      const response = await remove({ csrf: session.csrf, connection: a.ref.id, job: "same" }, session);
+      expect(response.status).toBe(303);
+      expect(response.headers.get("Location")).toBe("/inbox?tab=laeuft&rm=1");
+      expect(await exists(a.ref.id, "same")).toBe(false);
+      expect(await exists(a.ref.id, "other")).toBe(true);
+      expect(await exists(b.ref.id, "same")).toBe(true);
+      expect((await inboxPage(undefined, "laeuft")).html).not.toContain("Weg</span>");
+      const again = await remove({ csrf: session.csrf, connection: a.ref.id, job: "same" }, session);
+      expect(again.status).toBe(303); // idempotent
+      expect(again.headers.get("Location")).toBe("/inbox?tab=laeuft");
+      const flash = await call("/inbox?tab=laeuft&rm=1", { headers: await ownerHeaders() });
+      expect(await flash.text()).toContain("Eintrag entfernt.");
+    });
+
+    it("reappears when the agent reports again", async () => {
+      const a = await agent();
+      await report(a, { job: "back", title: "Kommt wieder" });
+      const session = await csrfSession();
+      expect((await remove({ csrf: session.csrf, connection: a.ref.id, job: "back" }, session)).status).toBe(303);
+      expect(await exists(a.ref.id, "back")).toBe(false);
+      await report(a, { job: "back", title: "Kommt wieder" });
+      expect(await exists(a.ref.id, "back")).toBe(true);
+    });
+
+    it("rejects without Access, with a foreign or missing Origin, with a wrong token, and with malformed ids", async () => {
+      const a = await agent();
+      await insertJob(a, "keep", { title: "Bleibt", lastReportAt: Date.now() });
+      const session = await csrfSession();
+      const ok = { csrf: session.csrf, connection: a.ref.id, job: "keep" };
+      expect((await remove(ok, session, { access: false })).status).toBe(401);
+      expect((await remove(ok, session, { origin: "https://evil.example" })).status).toBe(403);
+      expect((await remove(ok, session, { origin: "null" })).status).toBe(403);
+      expect((await remove(ok, session, { origin: null })).status).toBe(403);
+      expect((await remove({ ...ok, csrf: "A".repeat(43) }, session)).status).toBe(403);
+      expect((await remove({ connection: ok.connection, job: ok.job }, session)).status).toBe(403);
+      expect((await remove({ ...ok, connection: "x" }, session)).status).toBe(400);
+      expect((await remove({ ...ok, job: "a b" }, session)).status).toBe(400);
+      expect((await remove({ csrf: session.csrf, connection: a.ref.id }, session)).status).toBe(400);
+      expect(await exists(a.ref.id, "keep")).toBe(true);
+      expect((await call("/inbox/jobs/remove", { headers: await ownerHeaders() })).status).toBe(405);
+    });
   });
 });

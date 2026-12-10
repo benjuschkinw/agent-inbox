@@ -1,6 +1,8 @@
 import { parseVapid, type VapidConfig } from "./config";
 import type { Env } from "./env";
-import { messagesOf } from "./i18n";
+import { messagesOf, type Messages } from "./i18n";
+import { claimReminderDay, dueReminder } from "./store";
+import { berlinDayKey, dayLabel } from "./time";
 import { base64urlDecode, base64urlEncode } from "./util";
 
 /**
@@ -232,18 +234,14 @@ async function sendOne(env: Env, vapid: VapidConfig, sub: Subscription, payload:
   }
 }
 
-/**
- * Notifies every subscription about a new item. Title/body deliberately carry no question text
- * (lock-screen privacy; an urgent question only changes the title). Never throws.
- */
-export async function notifyNewItem(env: Env, label: string, itemId: string, urgent = false): Promise<void> {
+/** Sends one message to every subscription. Never throws; a single failing device does not affect the others. */
+async function sendToAll(env: Env, message: { title: string; body: string; url: string }): Promise<void> {
   try {
     const vapid = parseVapid(env);
     if (!vapid) return;
     const subs = await listSubscriptions(env.DB);
     if (subs.length === 0) return;
-    const m = messagesOf(env);
-    const payload = enc.encode(JSON.stringify({ title: `${urgent ? m.pushUrgentPrefix : ""}${m.pushAsks(label)}`, body: m.pushBody, url: `/inbox#item-${itemId}` }));
+    const payload = enc.encode(JSON.stringify(message));
     const results = await Promise.allSettled(subs.map((sub) => sendOne(env, vapid, sub, payload)));
     for (const result of results) {
       if (result.status === "rejected") {
@@ -253,4 +251,47 @@ export async function notifyNewItem(env: Env, label: string, itemId: string, urg
   } catch (error) {
     console.warn("push: notify failed", error instanceof Error ? error.name : "error");
   }
+}
+
+/**
+ * Notifies every subscription about a new item. Title/body deliberately carry no question text
+ * (lock-screen privacy; an urgent question only changes the title). Never throws.
+ */
+export async function notifyNewItem(env: Env, label: string, itemId: string, urgent = false): Promise<void> {
+  const m = messagesOf(env);
+  await sendToAll(env, { title: `${urgent ? m.pushUrgentPrefix : ""}${m.pushAsks(label)}`, body: m.pushBody, url: `/inbox#item-${itemId}` });
+}
+
+/** The daily reminder in words: how many questions wait and since when the oldest one does. No question text. */
+export function reminderText(m: Messages, count: number, oldestAt: number, now: number): { title: string; body: string } {
+  const since = dayLabel(m, oldestAt, now);
+  return count === 1
+    ? { title: m.reminderOneTitle, body: m.reminderOneBody(since) }
+    : { title: m.reminderManyTitle(count), body: m.reminderManyBody(since) };
+}
+
+/**
+ * One push per day (08:00 Europe/Berlin, see index.ts) when questions have been waiting: only open,
+ * not snoozed, not expired ones count, and only if the oldest has waited longer than
+ * store.REMINDER_AFTER_MS. Nothing waiting means no push, and nothing is claimed then either.
+ * The Berlin day is claimed atomically before sending, so a Cron Trigger delivered twice (they are
+ * at-least-once) still sends only one reminder. Never throws.
+ */
+export async function sendDailyReminder(env: Env, now = Date.now()): Promise<boolean> {
+  let due: { count: number; oldestAt: number } | null = null;
+  try {
+    due = await dueReminder(env.DB, now);
+    if (due && !(await claimReminderDay(env.DB, berlinDayKey(now), now))) {
+      console.log("reminder: already sent today");
+      return false;
+    }
+  } catch (error) {
+    console.warn("reminder: query failed", error instanceof Error ? error.name : "error");
+    return false;
+  }
+  if (!due) return false;
+  const { title, body } = reminderText(messagesOf(env), due.count, due.oldestAt, now);
+  await sendToAll(env, { title, body, url: "/inbox" });
+  console.log(`reminder: ${due.count} open questions`);
+  return true;
 }

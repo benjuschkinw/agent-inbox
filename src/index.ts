@@ -2,12 +2,19 @@ import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { publicOrigin } from "./config";
 import type { Env } from "./env";
 import { handleMcp } from "./mcp";
+import { sendDailyReminder } from "./push";
 import { resolveStaticToken } from "./static-tokens";
 import { purgeOldItems, purgeStaleJobs, purgeStalePickups } from "./store";
+import { berlinHour } from "./time";
 import { readBoundedBytes, staticConnectionId } from "./util";
 import { handleHuman } from "./ui";
 
 const DAY = 86400;
+
+/** The two crons that may carry the daily reminder (UTC); they must match wrangler.jsonc exactly. */
+export const REMINDER_CRONS = new Set(["0 6 * * *", "0 7 * * *"]);
+/** Local hour in Berlin at which the reminder goes out, year-round. */
+export const REMINDER_HOUR_BERLIN = 8;
 
 /** The OAuth library parses these bodies without a size guard; cap them before it sees the request. */
 const OAUTH_BODY_MAX_BYTES = 16 * 1024;
@@ -189,8 +196,23 @@ export default {
     }
     return providerFor(origin).fetch(forwarded, env, ctx);
   },
-  /** Cron Trigger: retention for done/withdrawn items (see wrangler.jsonc "triggers"). */
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  /**
+   * Cron Triggers (see wrangler.jsonc "triggers"): the two reminder crons at 06:00 and 07:00 UTC
+   * cover 08:00 Europe/Berlin in summer and in winter, and the Berlin hour of the scheduled instant
+   * decides which of them sends: exactly one of the two is 08:00 local (06:00 UTC only at UTC+2,
+   * 07:00 UTC only at UTC+1; the changeover happens at 01:00 UTC). The reminder clock is Europe/Berlin
+   * for every deployment, whatever UI_LANG is; another time zone needs crons that match it.
+   * Against a cron that is delivered twice, push.sendDailyReminder claims the Berlin day before
+   * sending. Every other schedule runs retention, so a changed or added cron keeps the daily
+   * cleanup rather than silently dropping it.
+   */
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (REMINDER_CRONS.has(controller.cron)) {
+      const at = controller.scheduledTime;
+      if (berlinHour(at) !== REMINDER_HOUR_BERLIN) return;
+      ctx.waitUntil(sendDailyReminder(env, at));
+      return;
+    }
     ctx.waitUntil(
       Promise.all([purgeOldItems(env.DB), purgeStaleJobs(env.DB), purgeStalePickups(env.DB)]).then(([items, jobs, pickups]) => {
         console.log(`retention: purged ${items} items, ${jobs} jobs, ${pickups} pickups`);

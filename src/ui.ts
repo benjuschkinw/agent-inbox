@@ -8,17 +8,20 @@ import { langOf, messagesFor, type Lang, type Messages } from "./i18n";
 import { PUBLIC_PWA_PATHS, PWA_PATHS, handlePublicPwa, handlePwa } from "./pwa";
 import {
   answerItem,
+  clearJob,
   createConnection,
   deleteConnection,
   disconnectConnection,
   getConnection,
   getItemsForHuman,
+  isExpired,
   labelExists,
   listConnections,
   listInbox,
   PER_AGENT_LIMIT,
   listJobs,
   listPickups,
+  listPickupsFor,
   listUnreadAnswers,
   setSnoozed,
   weeklyQuestionCounts,
@@ -28,14 +31,16 @@ import {
   type Job,
   type Status,
 } from "./store";
-import { isOAuthConnectionId, isValidLabel, newOAuthConnectionId, readBoundedText, slugifyLabel, staticConnectionId } from "./util";
-import { OVERDUE_AFTER_MS, STALE_AFTER_MS, dashboardVersion } from "./version";
+import { formatDeadline, formatTime } from "./time";
+import { isConnectionId, isOAuthConnectionId, isValidLabel, newOAuthConnectionId, readBoundedText, slugifyLabel, staticConnectionId } from "./util";
+import { ANSWER_WAITING_ATTENTION_MS, DEADLINE_SOON_MS, OVERDUE_AFTER_MS, dashboardVersion, isResting } from "./version";
 import { LIMITS, isItemId, validateAnswerText, type JobState } from "./validate";
 
 /**
  * Human-facing routes (server-rendered UI in the language of UI_LANG, English by default; the only client script is push.js and voice.js on the inbox page):
  *   GET  /inbox          dashboard header + tabs (?tab=offen|spaeter|laeuft|verlauf): open questions, snoozed, running jobs (report_status), history
  *   POST /inbox/answers  bulk form: answer, snooze ("Später") or bring back several questions at once
+ *   POST /inbox/jobs/remove  removes one entry of the Running tab (connection, job); Origin + CSRF like the other forms
  *   /inbox/manifest.webmanifest, sw.js, push.js, voice.js, bulk.js, icon-N.png, version (GET, change check), POST /inbox/push/(un)subscribe, POST /inbox/transcribe  (src/pwa.ts)
  *   GET/POST /authorize  OAuth consent (client approval + connection label)
  * Every route requires a verified Cloudflare Access identity. Agent bearer tokens are never read here.
@@ -43,20 +48,6 @@ import { LIMITS, isItemId, validateAnswerText, type JobState } from "./validate"
 
 function statusLabel(m: Messages, status: Status): string {
   return { open: m.statusOpen, answered: m.statusAnswered, done: m.statusDone, withdrawn: m.statusWithdrawn }[status];
-}
-
-// Times are shown in Europe/Berlin (CET/CEST handled by the time zone), formatted for the UI language.
-const TIME_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
-
-function formatTime(m: Messages, ms: number | null): string {
-  if (ms === null) return "";
-  const { locale, timeZone } = m.timeFormat;
-  let formatter = TIME_FORMATTERS.get(locale);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, { timeZone, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
-    TIME_FORMATTERS.set(locale, formatter);
-  }
-  return m.time(formatter.format(new Date(ms)));
 }
 
 function accessDenied(lang: Lang, access: Extract<AccessResult, { ok: false }>): Response {
@@ -102,7 +93,7 @@ async function routeHuman(request: Request, env: Env): Promise<Response> {
     return redirect("/inbox", undefined, 302);
   }
   if (PUBLIC_PWA_PATHS.has(path)) return handlePublicPwa(request, env, path);
-  if (path !== "/inbox" && path !== "/inbox/answers" && path !== "/inbox/connections" && path !== "/inbox/connections/disconnect" && path !== "/authorize" && !PWA_PATHS.has(path)) {
+  if (path !== "/inbox" && path !== "/inbox/answers" && path !== "/inbox/connections" && path !== "/inbox/connections/disconnect" && path !== "/inbox/jobs/remove" && path !== "/authorize" && !PWA_PATHS.has(path)) {
     return errorPage(lang, 404, m.notFound, null);
   }
 
@@ -121,6 +112,9 @@ async function routeHuman(request: Request, env: Env): Promise<Response> {
   }
   if (path === "/inbox/connections/disconnect") {
     return request.method === "POST" ? postDisconnect(request, env) : errorPage(lang, 405, m.methodNotAllowed);
+  }
+  if (path === "/inbox/jobs/remove") {
+    return request.method === "POST" ? postRemoveJob(request, env) : errorPage(lang, 405, m.methodNotAllowed);
   }
   if (request.method === "GET") return getAuthorize(request, env);
   if (request.method === "POST") return postAuthorize(request, env);
@@ -167,10 +161,17 @@ function renderOpenItem(m: Messages, item: Item, csrf: string, voice: boolean, n
           })
           .join("")}<button type="button" class="secondary clear-choice" hidden>${esc(m.clearChoice)}</button></fieldset>`
       : "";
-  const labels =
-    item.urgent || item.tag
-      ? `<p class="labels">${item.urgent ? `<span class="urgent-flag">${esc(m.urgent)}</span>` : ""}${item.tag ? `<span class="tag">${esc(item.tag)}</span>` : ""}</p>\n`
+  // A deadline inside the next day is emphasised; version.ts knows the same threshold, so the page
+  // reloads when a question crosses it while it is open.
+  const due =
+    item.deadlineAt !== null
+      ? `<span class="due${item.deadlineAt - now <= DEADLINE_SOON_MS ? " due-soon" : ""}">${esc(m.dueAt(formatDeadline(m, item.deadlineAt)))}</span>`
       : "";
+  const labels =
+    item.urgent || item.tag || due
+      ? `<p class="labels">${item.urgent ? `<span class="urgent-flag">${esc(m.urgent)}</span>` : ""}${item.tag ? `<span class="tag">${esc(item.tag)}</span>` : ""}${due}</p>\n`
+      : "";
+  const noAnswerHtml = item.ifNoAnswer ? `<p class="noans">${esc(m.withoutAnswer(item.ifNoAnswer))}</p>\n` : "";
   const whyHtml = item.why ? `<h4>${esc(m.whyIAsk)}</h4>\n${agentText(item.why)}\n` : "";
   const suggestHtml = item.recommendation
     ? `<div class="suggest"><strong>${esc(m.suggestHeading)}</strong><p>${esc(item.recommendation)}</p>${
@@ -187,7 +188,7 @@ function renderOpenItem(m: Messages, item: Item, csrf: string, voice: boolean, n
   return `<article class="item${item.urgent ? " urgent" : ""}" id="item-${esc(item.id)}" tabindex="-1">
 ${labels}<p class="meta"><span class="dot" aria-hidden="true"></span><strong class="agent">${esc(item.label)}</strong> ${esc(m.asksSuffix)} &middot; <span class="mono" title="${esc(formatTime(m, item.createdAt))}">${esc(ago(m, now - item.createdAt))}</span></p>
 <h3>${esc(item.question)}</h3>
-<h4>${esc(m.whatHappened)}</h4>
+${noAnswerHtml}<h4>${esc(m.whatHappened)}</h4>
 ${agentText(item.context)}
 ${whyHtml}${suggestHtml}${optionHtml}
 <label>${esc(options.length > 0 ? m.ownAnswerWithOption : m.yourAnswer)}
@@ -197,13 +198,51 @@ ${parkHtml}
 </article>`;
 }
 
-function renderHistoryItem(m: Messages, item: Item): string {
+/** First line of an agent's result, cut to a length that fits one row. */
+function resultHeadline(result: string): string {
+  const first = result.split(/\r?\n/).find((l) => l.trim() !== "") ?? "";
+  const text = first.trim();
+  const chars = Array.from(text); // by code point, so an emoji is never cut in half
+  return chars.length > 120 ? `${chars.slice(0, 119).join("")}…` : text;
+}
+
+/**
+ * The one line of a history row that says where an answer got to, visible without expanding:
+ * waiting for pickup (attention after 24 h), picked up without result, or the result's first line.
+ * "Picked up" means the agent's last check_answers is not older than the answer; that check may be a
+ * later one than the one that returned it, so the time shown is the last check, not the pickup itself.
+ */
+function lifecycleLine(m: Messages, item: Item, now: number, pickups: ReadonlyMap<string, number>): string {
+  if (item.result !== null) {
+    const head = resultHeadline(item.result);
+    return head === "" ? "" : `<p class="life life-done">${esc(m.lifeDone(head))}</p>\n`;
+  }
+  if (item.status !== "answered" || item.answeredAt === null) return "";
+  const checked = pickups.get(item.connectionId);
+  if (checked === undefined || checked < item.answeredAt) {
+    const late = now - item.answeredAt >= ANSWER_WAITING_ATTENTION_MS;
+    return `<p class="life ${late ? "life-late" : "life-wait"}">${m.lifeWaitingHtml(esc(ago(m, now - item.answeredAt)), late)}</p>\n`;
+  }
+  return `<p class="life life-picked">${m.lifePickedHtml(esc(ago(m, now - checked)))}</p>\n`;
+}
+
+/**
+ * One row of the history tab: answered, done and withdrawn questions, plus the expired ones.
+ * An expired question carries its deadline as the moment it left the inbox, and the fallback the
+ * agent announced, so the human can see what happened without it.
+ */
+function renderHistoryItem(m: Messages, item: Item, now: number, pickups: ReadonlyMap<string, number>): string {
+  const expired = isExpired(item, now);
+  // For an expired question the only relevant time is its deadline, so it is labelled as such
+  // instead of appearing as a bare timestamp like the answered and withdrawn ones.
   return `<article class="hist">
-<p class="meta"><span class="badge badge-${item.status}">${esc(statusLabel(m, item.status))}</span><strong class="agent">${esc(item.label)}</strong> &middot; <span class="mono">${esc(
-    formatTime(m, item.doneAt ?? item.withdrawnAt ?? item.answeredAt ?? item.createdAt),
+<p class="meta"><span class="badge badge-${expired ? "expired" : item.status}">${esc(expired ? m.statusExpired : statusLabel(m, item.status))}</span><strong class="agent">${esc(item.label)}</strong> &middot; ${expired ? `${esc(m.historyDue)} ` : ""}<span class="mono">${esc(
+    formatTime(m, item.doneAt ?? item.withdrawnAt ?? item.answeredAt ?? (expired ? item.deadlineAt : null) ?? item.createdAt),
   )}</span></p>
 <h3>${esc(item.question)}</h3>
-${item.answer !== null ? `<p class="meta">${esc(m.yourAnswer)}</p><pre>${esc(item.answer)}</pre>` : ""}
+${lifecycleLine(m, item, now, pickups)}${expired ? `<p class="meta">${esc(m.notAnswerableAnyMore)}</p>\n` : ""}${
+    expired && item.ifNoAnswer ? `<p class="noans">${esc(m.withoutAnswer(item.ifNoAnswer))}</p>\n` : ""
+  }${item.answer !== null ? `<p class="meta">${esc(m.yourAnswer)}</p><pre>${esc(item.answer)}</pre>` : ""}
 ${item.result !== null ? `<p class="meta">${esc(m.agentResult)}</p><pre>${esc(item.result)}</pre>` : ""}
 </article>`;
 }
@@ -225,60 +264,164 @@ function ago(m: Messages, ms: number): string {
   return m.agoDays(Math.floor(hours / 24));
 }
 
+/** Relative "in X" for a future duration (the compact row of a job that runs without the human). */
+function inFuture(m: Messages, ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 1) return m.inNow;
+  if (minutes < 60) return m.inMinutes(minutes);
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return m.inHours(hours);
+  return m.inDays(Math.floor(hours / 24));
+}
+
 interface JobView {
   job: Job;
   overdue: boolean;
-  stale: boolean;
+  /** Does not need the human and is silent by the resting rule (version.isResting). */
+  resting: boolean;
   failed: boolean;
 }
 
 function viewJob(job: Job, now: number): JobView {
-  return {
+  const view: JobView = {
     job,
     failed: job.state === "failed",
     overdue: job.nextRunAt !== null && job.nextRunAt < now - OVERDUE_AFTER_MS,
-    // A paused job is expected to stay quiet; flagging it as stale would only be noise.
-    stale: job.state !== "paused" && job.nextRunAt === null && job.lastReportAt < now - STALE_AFTER_MS,
+    resting: false,
+  };
+  view.resting = !needsHuman(view) && isResting(job, now);
+  return view;
+}
+
+/**
+ * A job needs the human: the agent named an action for him, the job failed, or its next run is
+ * overdue. Same predicate as the bounded selection in store.listJobs.
+ */
+export function needsHuman(view: JobView): boolean {
+  return view.job.action !== null || view.failed || view.overdue;
+}
+
+/**
+ * The three groups of the Running tab: what needs the human (a named action first, then failures,
+ * then overdue runs; each by recency of the report), what runs without him, and what rests
+ * (silent too long, see version.isResting).
+ */
+export function groupJobs(jobs: Job[], now: number): { needsYou: JobView[]; quiet: JobView[]; resting: JobView[] } {
+  const views = jobs.map((job) => viewJob(job, now));
+  const recent = (a: JobView, b: JobView) => b.job.lastReportAt - a.job.lastReportAt;
+  const rank = (v: JobView) => (v.job.action !== null ? 0 : v.failed ? 1 : 2);
+  return {
+    needsYou: views.filter((v) => needsHuman(v)).sort((a, b) => rank(a) - rank(b) || recent(a, b)),
+    quiet: views.filter((v) => !needsHuman(v) && !v.resting).sort(recent),
+    resting: views.filter((v) => v.resting).sort(recent),
   };
 }
 
-function renderJob(m: Messages, view: JobView, now: number): string {
-  const { job } = view;
-  const attention = view.failed || view.overdue;
-  const flags = [
-    view.overdue ? `<span class="flag">${esc(m.jobOverdue)}</span>` : "",
-    view.stale ? `<span class="flag">${esc(m.jobSilentForDays(Math.floor((now - job.lastReportAt) / DAY)))}</span>` : "",
-  ].join("");
-  return `<article class="job job-${job.state}${attention ? " job-alert" : ""}">
-<h3><span class="state state-${job.state}">${esc(jobStateLabel(m, job.state))}</span>${esc(job.title)}</h3>
-<p class="meta">${flags}${esc(m.jobReported)} ${esc(ago(m, now - job.lastReportAt))}${job.schedule ? ` &middot; ${esc(job.schedule)}` : ""}</p>
-${job.nextRunAt !== null ? `<p class="meta">${esc(m.jobNextRun)} ${esc(formatTime(m, job.nextRunAt))}</p>` : ""}
-${job.note ? `<p>${esc(job.note)}</p>` : ""}
-</article>`;
+/** What the human is to do, in his own words from the agent, or a fallback for a job that only failed or is late. */
+function actionText(m: Messages, view: JobView): string | null {
+  if (view.job.action !== null) return view.job.action;
+  if (view.failed) return m.jobActionFailed;
+  if (view.overdue) return m.jobActionOverdue;
+  return null;
 }
 
-/** Groups jobs by agent label; failed/overdue first within and between groups, then by label. */
-function renderJobs(m: Messages, jobs: Job[], now: number): string {
+/**
+ * The "where" of a job as a real link. The href is the stored value, which passed the scheme
+ * allow-list in validate.checkJobUrl, escaped for the attribute; the label names the target app.
+ */
+function jobLink(m: Messages, url: string): string {
+  const codex = url.startsWith("codex://");
+  const label = codex ? m.openInCodex : url.startsWith("claude://") ? m.openInClaude : m.openLink;
+  // rel only means something for http(s); a custom scheme hands off to the local app.
+  const rel = codex || url.startsWith("claude://") ? "" : ' rel="noopener"';
+  return `<a class="open" href="${esc(url)}"${rel}>${esc(label)}</a>`;
+}
+
+/** "silent for 13 hr" / "silent for 3 days" for a resting entry. */
+function stillFor(m: Messages, ms: number): string {
+  const hours = Math.floor(ms / HOUR);
+  return hours < 48 ? m.jobSilentForHours(hours) : m.jobSilentForDays(Math.floor(hours / 24));
+}
+
+function jobFlags(m: Messages, view: JobView, now: number): string {
+  return [
+    view.overdue ? `<span class="flag">${esc(m.jobOverdue)}</span>` : "",
+    view.resting ? `<span class="flag">${esc(stillFor(m, now - view.job.lastReportAt))}</span>` : "",
+  ].join("");
+}
+
+function jobMeta(m: Messages, view: JobView, now: number): string[] {
+  const { job } = view;
+  return [
+    `<p class="meta">${jobFlags(m, view, now)}<strong class="agent">${esc(job.label)}</strong> &middot; ${esc(m.jobReported)} ${esc(
+      ago(m, now - job.lastReportAt),
+    )}${job.schedule ? ` &middot; ${esc(job.schedule)}` : ""}</p>`,
+    job.nextRunAt !== null ? `<p class="meta">${esc(m.jobNextRun)} ${esc(formatTime(m, job.nextRunAt))}</p>` : "",
+  ];
+}
+
+/** "Needs you": what to do, where to do it; the agent's note stays out of the way under "Details". */
+function renderJobCard(m: Messages, view: JobView, now: number): string {
+  const { job } = view;
+  const attention = view.failed || view.overdue;
+  const action = actionText(m, view);
+  const parts = [
+    `<article class="job job-${job.state}${attention ? " job-alert" : ""}">`,
+    `<h3><span class="state state-${job.state}">${esc(jobStateLabel(m, job.state))}</span>${esc(job.title)}</h3>`,
+    action !== null ? `<p class="do">${esc(action)}</p>` : "",
+    job.url !== null ? jobLink(m, job.url) : "",
+    ...jobMeta(m, view, now),
+    job.note ? `<details><summary>${esc(m.jobDetails)}</summary>\n<p class="meta">${esc(job.note)}</p>\n</details>` : "",
+    "</article>",
+  ];
+  return parts.filter(Boolean).join("\n");
+}
+
+/** "Runs without you": one line per job (state, title, next run), details on tap. No script needed. */
+function renderJobRow(m: Messages, view: JobView, now: number, csrf: string): string {
+  const { job } = view;
+  const when = job.nextRunAt !== null ? inFuture(m, job.nextRunAt - now) : ago(m, now - job.lastReportAt);
+  const parts = [
+    '<details class="jrow">',
+    `<summary><span class="rowline"><span class="state state-${job.state}">${esc(jobStateLabel(m, job.state))}</span><span class="jt">${esc(
+      job.title,
+    )}</span><span class="jn">${esc(when)}</span></span></summary>`,
+    ...jobMeta(m, view, now),
+    job.note ? `<p class="meta">${esc(job.note)}</p>` : "",
+    job.url !== null ? jobLink(m, job.url) : "",
+    // The human can drop an entry that will not report again; if the agent reports later, it simply reappears.
+    `<form method="post" action="/inbox/jobs/remove" class="jremove"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="connection" value="${esc(
+      job.connectionId,
+    )}"><input type="hidden" name="job" value="${esc(job.job)}"><button type="submit" class="secondary">${esc(m.jobRemove)}</button></form>`,
+    "</details>",
+  ];
+  return parts.filter(Boolean).join("\n");
+}
+
+/** The Running panel: what needs the human on top, then what runs without him, then what rests (both collapsed). */
+export function renderJobs(m: Messages, jobs: Job[], now: number, csrf: string): string {
   if (jobs.length === 0) {
-    return `<p class="empty">${esc(m.jobsEmpty)}</p>`;
+    // No jobs at all: the same answer as an empty "Needs you", plus why the tab is empty.
+    return `<p class="empty">${m.jobsEmptyHtml}</p>`;
   }
-  const groups = new Map<string, JobView[]>();
-  for (const job of jobs) {
-    const key = `${job.label}\u0000${job.connectionId}`;
-    const list = groups.get(key) ?? [];
-    list.push(viewJob(job, now));
-    groups.set(key, list);
-  }
-  const needsAttention = (v: JobView) => (v.failed || v.overdue ? 0 : 1);
-  const ordered = [...groups.values()].map((views) =>
-    views.sort((a, b) => needsAttention(a) - needsAttention(b) || b.job.lastReportAt - a.job.lastReportAt),
-  );
-  ordered.sort(
-    (a, b) => needsAttention(a[0]!) - needsAttention(b[0]!) || a[0]!.job.label.localeCompare(b[0]!.job.label) || a[0]!.job.connectionId.localeCompare(b[0]!.job.connectionId),
-  );
-  return ordered
-    .map((views) => `<h3 class="meta-heading">${esc(views[0]!.job.label)}</h3>\n${views.map((v) => renderJob(m, v, now)).join("\n")}`)
-    .join("\n");
+  const { needsYou, quiet, resting } = groupJobs(jobs, now);
+  const top =
+    needsYou.length > 0
+      ? `<h2 class="group-h">${esc(m.groupNeedsYou(needsYou.length))}</h2>\n${needsYou.map((v) => renderJobCard(m, v, now)).join("\n")}`
+      : `<p class="calm">${esc(m.noJobNeedsYou)}</p>`;
+  const rest =
+    quiet.length > 0
+      ? `<details class="quiet">\n<summary>${esc(m.groupWithoutYou(quiet.length))}</summary>\n${quiet
+          .map((v) => renderJobRow(m, v, now, csrf))
+          .join("\n")}\n</details>`
+      : "";
+  const resters =
+    resting.length > 0
+      ? `<details class="quiet ruht">\n<summary>${esc(m.groupResting(resting.length))}</summary>\n${resting
+          .map((v) => renderJobRow(m, v, now, csrf))
+          .join("\n")}\n</details>`
+      : "";
+  return [top, rest, resters].filter(Boolean).join("\n");
 }
 
 // Manifest and icons are public (/app/*, outside the Access paths) so they load without cookies.
@@ -310,13 +453,15 @@ function renderFlash(m: Messages, params: URLSearchParams): string {
     const value = params.get(key);
     return value !== null && /^\d{1,3}$/.test(value) ? Number(value) : 0;
   };
-  const [ans, lat, bk, dup, wd] = [count("ans"), count("lat"), count("bk"), count("dup"), count("wd")];
+  const [ans, lat, bk, dup, wd, exp] = [count("ans"), count("lat"), count("bk"), count("dup"), count("wd"), count("exp")];
   const parts = [
     ans > 0 ? m.flashAnswered(ans) : "",
     lat > 0 ? m.flashSnoozed(lat) : "",
     bk > 0 ? m.flashRestored(bk) : "",
     dup > 0 ? m.flashDuplicate(dup) : "",
     wd > 0 ? m.flashWithdrawn(wd) : "",
+    count("rm") > 0 ? m.flashJobRemoved : "",
+    exp > 0 ? m.flashExpired(exp) : "",
   ].filter(Boolean);
   return parts.length > 0 ? `<p class="notice">${esc(parts.join(" "))}</p>` : "";
 }
@@ -370,7 +515,7 @@ function renderDashboard(
   const zero = total === 0 ? `\n<p class="big">${esc(m.zeroOpen)}</p>` : "";
   const rows = agentRows(inbox, connections, pickups, unread).map(({ connectionId, label, count }) => {
     const picked = pickups.get(connectionId);
-    return `<li${count === 0 ? ' class="idle"' : ""}><strong>${count}</strong> ${esc(label)}<span class="meta">${pickupText(m, picked, unread.get(connectionId) ?? 0, now)}</span></li>`;
+    return `<li${count === 0 ? ' class="idle"' : ""}><strong>${count}</strong><span class="name" title="${esc(label)}">${esc(label)}</span><span class="meta">${pickupText(m, picked, unread.get(connectionId) ?? 0, now)}</span></li>`;
   });
   return `<div class="dash">\n${kpi}${zero}\n${rows.length > 0 ? `<ul class="agents" title="${esc(m.pickupHint)}" aria-describedby="agents-hint">${rows.join("")}</ul>\n<p id="agents-hint" hidden>${esc(m.pickupHint)}</p>` : ""}\n</div>`;
 }
@@ -381,9 +526,12 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
   // Read first: a change between this and the queries below only costs one extra refresh, while the
   // other order could stamp old data with a newer version and never refresh.
   const version = await dashboardVersion(env);
+  // One instant for the queries and for rendering: otherwise a question could expire between the
+  // list and the card and appear in both the open list and the history.
+  const now = Date.now();
   const [inbox, jobs, pickups, unread, oauth] = await Promise.all([
-    listInbox(env.DB),
-    listJobs(env.DB, Date.now() - OVERDUE_AFTER_MS),
+    listInbox(env.DB, now),
+    listJobs(env.DB, now),
     listPickups(env.DB),
     listUnreadAnswers(env.DB),
     listConnections(env.DB),
@@ -393,10 +541,17 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
     ...[...staticLabels(env.STATIC_TOKEN_HASHES)].map((label) => ({ id: staticConnectionId(label), label, static: true })),
   ];
   const { history } = inbox;
-  const now = Date.now();
+  const historyPickups = await listPickupsFor(env.DB, history.map((i) => i.connectionId));
   const csrf = issueCsrf(request);
   const tab = parseTab(url.searchParams.get("tab"));
-  const counts: Record<Tab, number> = { offen: inbox.activeTotal, spaeter: inbox.snoozedTotal, laeuft: jobs.length, verlauf: history.length };
+  // The tab counts what needs him or runs without him; resting entries are not "running".
+  const jobGroups = groupJobs(jobs, now);
+  const counts: Record<Tab, number> = {
+    offen: inbox.activeTotal,
+    spaeter: inbox.snoozedTotal,
+    laeuft: jobGroups.needsYou.length + jobGroups.quiet.length,
+    verlauf: history.length,
+  };
   const nav = `<div class="tabs" role="tablist" aria-label="${esc(m.tabsLabel)}">${TAB_KEYS.map(
     (key) =>
       `<a href="/inbox?tab=${key}" role="tab" id="tab-${key}" aria-controls="panel-${key}" aria-selected="${key === tab}" data-tab="${key}">${esc(tabLabel(m, key))} (${counts[key]})</a>`,
@@ -417,7 +572,7 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
   // A tapped notification passes ?focus=<id>: that question is shown first on Offen even when it would fall beyond the limit.
   const focusId = url.searchParams.get("focus");
   const focus = isItemId(focusId) ? (await getItemsForHuman(env.DB, [focusId])).get(focusId) : undefined;
-  const focused = focus && focus.status === "open" && focus.snoozedAt === null ? focus : undefined;
+  const focused = focus && focus.status === "open" && focus.snoozedAt === null && !isExpired(focus, now) ? focus : undefined;
   const renderQuestions = (key: "offen" | "spaeter"): string => {
     const all = key === "offen" ? inbox.active : inbox.snoozed;
     // Each form renders at most the number of questions the server accepts in one submit (single source: LIMITS.maxBulkItems).
@@ -440,8 +595,11 @@ ${hidden > 0 ? `<p class="notice">${esc(m.moreAfterSend(hidden))}</p>` : ""}
   const contents: Record<Tab, string> = {
     offen: renderQuestions("offen"),
     spaeter: renderQuestions("spaeter"),
-    laeuft: renderJobs(m, jobs, now),
-    verlauf: history.length === 0 ? `<p class="empty">${esc(m.emptyHistory)}</p>` : history.map((item) => renderHistoryItem(m, item)).join("\n"),
+    laeuft: renderJobs(m, jobs, now, csrf.token),
+    verlauf:
+      history.length === 0
+        ? `<p class="empty">${esc(m.emptyHistory)}</p>`
+        : history.map((item) => renderHistoryItem(m, item, now, historyPickups)).join("\n"),
   };
   // All four panels are in the page: push.js switches them without a request; without JS the links still navigate.
   const panels = TAB_KEYS.map(
@@ -536,11 +694,19 @@ async function postAnswers(request: Request, env: Env): Promise<Response> {
     plan.push({ item, answer: answer === "" ? null : answer, later: entry.later, back: entry.back });
   }
 
-  const tally = { ans: 0, lat: 0, bk: 0, dup: 0, wd: 0 };
+  const tally = { ans: 0, lat: 0, bk: 0, dup: 0, wd: 0, exp: 0 };
   for (const { item, answer, later, back } of plan) {
-    if (answer !== null) {
+    // Each item is judged by the clock of its own write, not by one frozen at the start: the writes
+    // run one after another, and a deadline that passes in between must still stop the later ones.
+    const now = Date.now();
+    // The page was rendered before this deadline passed: the question is in the history now and
+    // answering, parking or bringing it back is no longer possible (the writes refuse it as well).
+    if (isExpired(item, now)) {
+      tally.exp++;
+    } else if (answer !== null) {
       const outcome = await answerItem(env.DB, item.id, answer);
       if (outcome.ok) tally.ans++;
+      else if (outcome.expired) tally.exp++;
       else if (outcome.status === "withdrawn") tally.wd++;
       else tally.dup++;
     } else if (later && item.snoozedAt === null) {
@@ -556,6 +722,21 @@ async function postAnswers(request: Request, env: Env): Promise<Response> {
   const query = new URLSearchParams({ tab: parseTab(formString(form, "tab")) });
   for (const [key, value] of Object.entries(tally)) if (value > 0) query.set(key, String(value));
   return redirect(`/inbox?${query}`);
+}
+
+/** Removes one entry of the Running tab by (connection, job). Idempotent: an entry that is already gone just returns to the tab. */
+async function postRemoveJob(request: Request, env: Env): Promise<Response> {
+  const lang = langOf(env);
+  const m = messagesFor(lang);
+  const parsed = await readForm(request, 2048);
+  if (!parsed.ok) return errorPage(lang, parsed.reason === "too_large" ? 413 : 400, m.invalidRequest);
+  const form = parsed.form;
+  if (checkCsrf(request, env, formString(form, "csrf"))) return errorPage(lang, 403, m.csrfReload);
+  const connection = formString(form, "connection");
+  const job = formString(form, "job");
+  if (!isConnectionId(connection) || job === null || !/^[A-Za-z0-9._-]{1,64}$/.test(job)) return errorPage(lang, 400, m.invalidEntry);
+  const removed = await clearJob(env.DB, connection, job);
+  return redirect(removed ? "/inbox?tab=laeuft&rm=1" : "/inbox?tab=laeuft");
 }
 
 // ---------------------------------------------------------------- connections (list, disconnect)

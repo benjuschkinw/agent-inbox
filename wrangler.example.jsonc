@@ -18,8 +18,13 @@
   "observability": { "enabled": true },
   // Language of the human-facing UI and push texts: "en" (default) or "de"
   "vars": { "UI_LANG": "en" },
-  // Retention only (purges done/withdrawn items older than 90 days). One cheap run per day.
-  "triggers": { "crons": ["17 3 * * *"] },
+  // Cron Triggers (UTC):
+  //   "17 3 * * *" retention (purges done/withdrawn items older than 90 days), one cheap run per day.
+  //   "0 6" + "0 7"  daily reminder about waiting questions. 08:00 Europe/Berlin is 06:00 UTC in
+  //                  summer and 07:00 UTC in winter; src/index.ts sends only when the Berlin hour
+  //                  is 8, so exactly one of the two fires per day. The reminder clock is
+  //                  Europe/Berlin regardless of UI_LANG (see README).
+  "triggers": { "crons": ["17 3 * * *", "0 6 * * *", "0 7 * * *"] },
   "d1_databases": [
     {
       "binding": "DB",
