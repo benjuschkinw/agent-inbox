@@ -124,11 +124,17 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
   const isBusy = () => document.documentElement.dataset.pfBusy === "1";
   // A started answer (option, text, Später/Zurückholen) is kept in sessionStorage across the reload and
   // put back into the questions that are still there. Every field name carries its question's id, so a
-  // draft can never land on another question; drafts of questions on another tab wait until it shows them.
+  // draft can never land on another question; both question tabs are in the page, so their drafts come back together.
   const DRAFT_KEY = "pf-draft";
   const DRAFT_FIELD = /^(choice|text|later|back)-[A-Za-z0-9-]{1,64}$/;
-  const answerForm = document.querySelector('form[action="/inbox/answers"]');
-  const draftFields = () => (answerForm ? Array.from(answerForm.elements).filter((el) => DRAFT_FIELD.test(el.name || "")) : []);
+  // Offen and Später each have a form and both are in the page, shown or not.
+  const draftFields = () => {
+    const out = [];
+    for (const form of document.querySelectorAll('form[action="/inbox/answers"]')) {
+      for (const el of Array.from(form.elements)) if (DRAFT_FIELD.test(el.name || "")) out.push(el);
+    }
+    return out;
+  };
   // A question on this page replaces ALL it had stored, also fields this tab does not show (back-<id>
   // stored on Später must not return once the question sits on Offen and was handled there).
   const questionOf = (name) => name.slice(name.indexOf("-") + 1);
@@ -150,9 +156,9 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
   };
   // false: the started answer could not be stored (storage blocked or full), so the page must not reload
   // over it. The target is kept for the next try (return to the app, notification, end of a recording).
-  const saveDraft = () => {
+  const saveDraft = (except) => {
     const fields = readDraft();
-    const own = draftFields();
+    const own = draftFields().filter((el) => el.form !== except);
     forgetShown(fields, own); // this page's state replaces what was stored for its questions
     let started = false;
     for (const el of own) {
@@ -166,6 +172,16 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
       return !started;
     }
   };
+  // Sending one tab's form navigates away: what was started in the OTHER form (Open vs. Later) is kept
+  // for the page that follows; the sent form's own answers are gone with the send.
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!form || !form.matches || !form.matches('form[action="/inbox/answers"]')) return;
+    let kept = false;
+    try { kept = saveDraft(form); } catch (e) { /* storage unusable */ }
+    // A started answer in the other form that cannot be stored is lost with this send: only with the owner's consent.
+    if (!kept && !window.confirm(${J(js.draftLostConfirm)})) event.preventDefault();
+  });
   const restoreDraft = () => {
     const fields = readDraft();
     const own = draftFields();
@@ -180,6 +196,69 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
     forgetShown(fields, own); // back on the page; the next reload stores it afresh
     try { writeDraft(fields); } catch (e) { /* nothing to clean up then */ }
   };
+  // Tabs: all four panels are in the page; a click on a tab link only switches them (no request).
+  // The links keep working as plain navigation without this script, and for modified clicks.
+  const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+  const tabLinks = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
+  const currentTab = () => {
+    const shown = panels.find((p) => !p.hidden);
+    return shown ? shown.dataset.tab : null;
+  };
+  const showTab = (key) => {
+    if (!panels.some((p) => p.dataset.tab === key)) return false;
+    for (const p of panels) p.hidden = p.dataset.tab !== key;
+    for (const a of tabLinks) {
+      const on = a.dataset.tab === key;
+      a.setAttribute("aria-selected", on ? "true" : "false");
+      a.setAttribute("tabindex", on ? "0" : "-1"); // roving: Tab reaches the selected tab, arrows the others
+    }
+    const again = document.querySelector("a[data-pf-refresh]");
+    if (again) again.setAttribute("href", "/inbox?tab=" + key);
+    return true;
+  };
+  // The address follows the tab, so a reload or a shared link opens the same one. The cache-busting
+  // query of a refresh goes; the hash too (it pointed at a question of the previous tab).
+  const syncUrl = (key, keepHash) => {
+    try {
+      const params = new URLSearchParams(location.search);
+      params.delete("t");
+      params.set("tab", key);
+      history.replaceState(null, "", location.pathname + "?" + params.toString() + (keepHash ? location.hash : ""));
+    } catch (e) { /* the address stays; the shown tab is what refresh() uses */ }
+  };
+  const activate = (key) => {
+    if (!showTab(key)) return false;
+    syncUrl(key, false);
+    return true;
+  };
+  for (const a of tabLinks) {
+    a.addEventListener("click", (event) => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (activate(a.dataset.tab)) event.preventDefault();
+    });
+    a.addEventListener("keydown", (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      if (event.key === " ") { if (activate(a.dataset.tab)) event.preventDefault(); return; } // Space activates like Enter
+      const at = tabLinks.indexOf(a);
+      const step = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabLinks.length - 1 }[event.key];
+      if (step === undefined) return;
+      const target = tabLinks[(step + tabLinks.length) % tabLinks.length];
+      if (activate(target.dataset.tab)) { target.focus(); event.preventDefault(); }
+    });
+  }
+  // #item-<id> (notification, deep link): switch to the panel that holds the question, then put focus on it.
+  const revealHash = () => {
+    const m = /^#item-([A-Za-z0-9-]{1,64})$/.exec(location.hash);
+    const el = m ? document.getElementById("item-" + m[1]) : null;
+    const panel = el ? el.closest('[role="tabpanel"]') : null;
+    if (!el || !panel) return;
+    if (panel.hidden) { showTab(panel.dataset.tab); syncUrl(panel.dataset.tab, true); }
+    el.scrollIntoView({ block: "nearest" });
+    el.focus({ preventScroll: true });
+  };
+  { const now = currentTab(); if (now) showTab(now); } // tabindex for the roving focus (the links work without it)
+  window.addEventListener("hashchange", revealHash);
+  revealHash();
   restoreDraft();
   // A refresh during a recording waits for its end (pf-busy from voice.js); the latest notification
   // wins over an earlier one and over a background refresh, which only fills an empty slot.
@@ -203,7 +282,7 @@ const pushScript = (js: ScriptMessages): string => `"use strict";
     }
     pending = null;
     const params = new URLSearchParams(location.search);
-    const tab = gotoOffen ? "offen" : params.get("tab");
+    const tab = gotoOffen ? "offen" : currentTab() || params.get("tab");
     // A notification sets the focus from its hash; a background refresh keeps the focus it already
     // has, or a question beyond the first 50 would drop out of the form again.
     const fromHash = gotoOffen ? /^#item-([A-Za-z0-9-]{1,64})$/.exec(hash || "") : null;
@@ -530,11 +609,13 @@ const voiceScript = (js: ScriptMessages): string => `"use strict";
  */
 const BULK_SCRIPT = `"use strict";
 (function () {
-  const all = document.getElementById("take-suggestions");
-  if (all) {
+  // One form per panel (open, later): a button acts on the questions of its own form only.
+  for (const all of document.querySelectorAll("button.take-suggestions")) {
     all.hidden = false;
     all.addEventListener("click", () => {
-      for (const item of document.querySelectorAll("article.item")) {
+      const form = all.closest("form");
+      if (!form) return;
+      for (const item of form.querySelectorAll("article.item")) {
         if (item.querySelector("input[type=radio]:checked")) continue;
         const suggested = item.querySelector("input[type=radio][data-rec]");
         if (suggested) suggested.checked = true;
@@ -562,7 +643,9 @@ const BULK_SCRIPT = `"use strict";
     if (!host) return;
     const key = event.key.toLowerCase();
     if (key === "j" || key === "k") {
-      const list = Array.from(document.querySelectorAll("article.item"));
+      // Only the questions of the panel in view: hidden panels hold questions too.
+      const panel = host.closest("[role=tabpanel]") || document;
+      const list = Array.from(panel.querySelectorAll("article.item"));
       const next = list[list.indexOf(host) + (key === "j" ? 1 : -1)];
       if (!next) return;
       host.classList.remove("kb-focus");

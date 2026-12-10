@@ -33,6 +33,12 @@ export async function dashboardVersion(env: Env, now = Date.now()): Promise<stri
     ).bind(now - OVERDUE_AFTER_MS, now - STALE_AFTER_MS),
     env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(connection_id)), 0) AS l FROM connection_pickups`),
     env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(created_at), 0) AS c FROM connections`),
+    // Unread answers per agent row ("1 Antwort noch nicht gelesen"): moves when an answer arrives or an agent reads it.
+    env.DB.prepare(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(i.connection_id)), 0) AS l FROM items i
+       LEFT JOIN connection_pickups p ON p.connection_id = i.connection_id
+       WHERE i.status = 'answered' AND (p.last_check_at IS NULL OR i.answered_at > p.last_check_at)`,
+    ),
   ]);
   const statics = [...staticLabels(env.STATIC_TOKEN_HASHES)].sort().join(",");
   const digest = await sha256Hex(JSON.stringify([...results.map((r) => r.results[0] ?? {}), statics]));

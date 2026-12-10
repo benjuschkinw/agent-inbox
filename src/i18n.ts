@@ -21,6 +21,8 @@ export interface ScriptMessages {
   /** Fallback notification title when the payload is unreadable. */
   newQuestion: string;
   pushUnsupported: string;
+  /** Asked before sending when a started answer in the other tab cannot be kept. */
+  draftLostConfirm: string;
   serverRejected: string;
   pushDisable: string;
   pushEnable: string;
@@ -110,8 +112,13 @@ export interface Messages {
   kpiUrgent: string;
   kpiLater: string;
   zeroOpen: string;
-  neverPicked: string;
-  lastPicked(ago: string): string;
+  /** Agent rows: when the agent last looked for answers, and how many answers it has not read yet. */
+  neverChecked: string;
+  lastChecked(ago: string): string;
+  unreadAnswers(n: number): string;
+  neverCheckedAfterUnread: string;
+  lastCheckedAfterUnread(ago: string): string;
+  pickupHint: string;
   tabOpen: string;
   tabLater: string;
   tabRunning: string;
@@ -265,8 +272,12 @@ const de = {
   kpiUrgent: "Dringend",
   kpiLater: "Später",
   zeroOpen: "Gerade wartet keine Frage auf dich.",
-  neverPicked: "noch nie abgeholt",
-  lastPicked: (ago) => `zuletzt abgeholt ${ago}`,
+  neverChecked: "hat noch nie nach Antworten gesehen",
+  lastChecked: (ago) => `sah zuletzt ${ago} nach Antworten`,
+  unreadAnswers: (n) => `${dePlural(n, "Antwort", "Antworten")} noch nicht gelesen`,
+  neverCheckedAfterUnread: "hat noch nie nachgesehen",
+  lastCheckedAfterUnread: (ago) => `sah zuletzt ${ago} nach`,
+  pickupHint: "Agenten holen Antworten nur ab, wenn sie selbst nachsehen – ChatGPT z. B. erst, wenn du dort im Chat weiterschreibst.",
   tabOpen: "Offen",
   tabLater: "Später",
   tabRunning: "Läuft",
@@ -357,6 +368,7 @@ const de = {
 
   js: {
     newQuestion: "Neue Frage",
+    draftLostConfirm: "Eine angefangene Antwort im anderen Tab kann hier nicht zwischengespeichert werden und geht beim Senden verloren. Trotzdem senden?",
     pushUnsupported:
       "Benachrichtigungen werden hier nicht unterstützt. Auf dem iPhone: Seite im Safari öffnen, Teilen, „Zum Home-Bildschirm“, dann die App vom Home-Bildschirm öffnen.",
     serverRejected: "Der Server hat die Anfrage abgelehnt.",
@@ -442,8 +454,12 @@ const en: Messages = {
   kpiUrgent: "Urgent",
   kpiLater: "Later",
   zeroOpen: "No question is waiting for you right now.",
-  neverPicked: "never picked up",
-  lastPicked: (ago) => `last picked up ${ago}`,
+  neverChecked: "never checked for answers",
+  lastChecked: (ago) => `last checked for answers ${ago}`,
+  unreadAnswers: (n) => `${enPlural(n, "answer", "answers")} not read yet`,
+  neverCheckedAfterUnread: "never checked",
+  lastCheckedAfterUnread: (ago) => `last checked ${ago}`,
+  pickupHint: "Agents only pick up answers when they check themselves – ChatGPT, for example, only when you continue that chat.",
   tabOpen: "Open",
   tabLater: "Later",
   tabRunning: "Running",
@@ -534,6 +550,7 @@ const en: Messages = {
 
   js: {
     newQuestion: "New question",
+    draftLostConfirm: "A started answer in the other tab cannot be kept here and will be lost when you send. Send anyway?",
     pushUnsupported:
       "Notifications are not supported here. On iPhone: open the page in Safari, tap Share, “Add to Home Screen”, then open the app from the home screen.",
     serverRejected: "The server rejected the request.",

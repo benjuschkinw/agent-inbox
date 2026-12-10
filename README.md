@@ -270,9 +270,9 @@ Agents report long-running or recurring work themselves, so you see what runs in
 Identical re-asks stay idempotent. An `ask` without the new fields keeps the fingerprint it had before, so open items
 created earlier still deduplicate; any new field makes a different question.
 
-`/inbox` is one page with tabs (`?tab=offen|spaeter|laeuft|verlauf`; the URL keys are German in both languages, counts
+`/inbox` is one page with tabs (all four panels are in the page, so switching is instant; `?tab=offen|spaeter|laeuft|verlauf`; the URL keys are German in both languages, counts
 in each tab) and a dashboard header: a KPI strip (Open, Urgent, Later) and one row per connected agent with its open count
-and "last picked up X ago" (the last `check_answers` call of that connection, kept in `connection_pickups`; rows unused
+and "last checked for answers X ago" plus a highlighted "N answers not read yet" when answers were given after its last check (the last `check_answers` call of that connection, kept in `connection_pickups`; rows unused
 for 90 days are purged by the daily Cron Trigger). Agents with nothing open are listed too, greyed out with 0, so you can
 see at a glance which agents are connected at all (the list is bounded: idle rows come from at most 200 OAuth connections
 plus the static-token connections, and once 200 agents have open (not parked) questions, idle ones are left out rather than shown

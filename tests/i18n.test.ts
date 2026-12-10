@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:workers";
 import { langOf, messagesFor } from "../src/i18n";
 import { base64urlEncode } from "../src/util";
-import { call, installFetchMock, makeStaticToken, ownerHeaders, pushRequests, rpc, staticEnv, tool } from "./helpers";
+import { call, installFetchMock, makeStaticToken, ownerHeaders, postBulk, pushRequests, rpc, staticEnv, tool } from "./helpers";
 
 // The suite's default environment is UI_LANG "de" (vitest.config.ts); these tests pick the language per call.
 const EN = { UI_LANG: undefined };
@@ -89,6 +89,20 @@ describe("inbox page", () => {
     const german = await page("/inbox", DE);
     expect(german).toContain("fragt &middot;");
     expect(german).toContain("Antworten senden");
+  });
+
+  it("words the agent rows and the tab panels in English", async () => {
+    const t = await makeStaticToken();
+    const env2 = { ...staticEnv(t), UI_LANG: undefined };
+    const id = (await tool(t.token, "ask", { question: "Ship it?", context: "c" }, staticEnv(t))).data.id as string;
+    await postBulk({ [`text-${id}`]: "yes" });
+    const html = await (await call("/inbox", { headers: await ownerHeaders() }, env2)).text();
+    expect(html).toContain(`<span class="unread">1 answer not read yet</span> &middot; never checked`);
+    expect(html).toContain("Agents only pick up answers when they check themselves");
+    await tool(t.token, "check_answers", {}, staticEnv(t));
+    const read = await (await call("/inbox", { headers: await ownerHeaders() }, env2)).text();
+    expect(read).toMatch(/last checked for answers (a few seconds ago|\d+ min ago)/);
+    expect(read).toContain('role="tablist" aria-label="Sections"');
   });
 
   it("shows English flash text with plurals and English error pages", async () => {
