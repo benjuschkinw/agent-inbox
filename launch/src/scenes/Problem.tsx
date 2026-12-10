@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, useCurrentFrame } from "remotion";
 import { C, mono } from "../theme";
-import { Backdrop, Headline, ease, useLayout } from "../ui";
+import { Backdrop, GradientText, Headline, ease, setupColor, useLayout } from "../ui";
 
 const PANES: { agent: string; task: string; log: string[]; ask: string }[] = [
   { agent: "claude-code", task: "api-refactor", log: ["✓ 38 files changed", "✓ typecheck passed"], ask: "Delete the old /v1 routes?" },
@@ -15,9 +15,9 @@ const PANES: { agent: string; task: string; log: string[]; ask: string }[] = [
 /** 3–8 s: every agent stuck on "waiting for input…" while the night goes by. */
 export const Problem: React.FC = () => {
   const f = useCurrentFrame();
-  const { vertical } = useLayout();
+  const { vertical, margin } = useLayout();
   const cols = vertical ? 2 : 3;
-  const paneW = vertical ? 470 : 540;
+  const paneW = vertical ? 454 : 520;
   const paneH = vertical ? 300 : 250;
   const gap = 28;
   const font = vertical ? 21 : 21;
@@ -28,16 +28,15 @@ export const Problem: React.FC = () => {
   return (
     <AbsoluteFill>
       <Backdrop />
-      <div style={{ position: "absolute", top: vertical ? 120 : 64, right: vertical ? 70 : 90, fontFamily: mono, fontSize: 30, color: C.muted, opacity: ease(f, 10, 40) }}>
+      <div style={{ position: "absolute", top: vertical ? 120 : 64, right: margin, fontFamily: mono, fontSize: 30, color: C.muted, opacity: ease(f, 10, 40) }}>
         ◷ {clock}
       </div>
       <div
         style={{
           position: "absolute",
-          left: "50%",
-          top: vertical ? 230 : 120,
+          left: margin,
+          top: vertical ? 230 : 150,
           width: gridW,
-          transform: "translateX(-50%)",
           display: "flex",
           flexWrap: "wrap",
           gap,
@@ -83,18 +82,16 @@ export const Problem: React.FC = () => {
       <div
         style={{
           position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: vertical ? 300 : 110,
-          textAlign: "center",
-          padding: "0 60px",
+          left: margin,
+          right: margin,
+          bottom: vertical ? 300 : 120,
         }}
       >
-        <Headline size={vertical ? 76 : 72} style={{ opacity: ease(f, 60, 90), transform: `translateY(${ease(f, 60, 100, [20, 0])}px)` }}>
+        <Headline size={vertical ? 76 : 72} style={{ color: setupColor, opacity: ease(f, 60, 90), transform: `translateY(${ease(f, 60, 100, [20, 0])}px)` }}>
           Your agents work all night.
         </Headline>
-        <Headline size={vertical ? 76 : 72} style={{ color: C.muted, opacity: ease(f, 150, 180), transform: `translateY(${ease(f, 150, 190, [20, 0])}px)` }}>
-          Then they wait for you.
+        <Headline size={vertical ? 76 : 72} style={{ opacity: ease(f, 150, 180), transform: `translateY(${ease(f, 150, 190, [20, 0])}px)` }}>
+          <GradientText>Then they wait for you.</GradientText>
         </Headline>
       </div>
     </AbsoluteFill>

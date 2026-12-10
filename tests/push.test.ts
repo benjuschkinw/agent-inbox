@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
+import { BRAND_COLORS } from "../src/brand-icons";
 import { parseVapid } from "../src/config";
 import { MAX_SUBSCRIPTIONS, encryptPayload, isAllowedPushEndpoint, vapidAuthorization } from "../src/push";
 import { base64urlDecode, base64urlEncode } from "../src/util";
@@ -288,7 +289,9 @@ describe("inbox page and PWA assets", () => {
     expect(s.html).toContain('<script src="/inbox/push.js" defer></script>');
     expect(s.html).toContain(">Aktualisieren</a>");
     expect(s.html).toContain('rel="manifest"');
-    expect(s.html).toContain('rel="apple-touch-icon"');
+    expect(s.html).toContain('<link rel="apple-touch-icon" href="/app/apple-touch-icon.png">');
+    expect(s.html).toContain('<link rel="icon" href="/app/favicon.svg" type="image/svg+xml">');
+    expect(s.html).toContain('<link rel="icon" href="/app/favicon-32.png" sizes="32x32" type="image/png">');
     expect(s.html).not.toMatch(/<script(?![^>]*\bsrc=)/); // no inline scripts
     const csp = s.response.headers.get("Content-Security-Policy")!;
     expect(csp).toContain("default-src 'none'");
@@ -314,11 +317,13 @@ describe("inbox page and PWA assets", () => {
     expect(manifest.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
     expect(manifest.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect((await manifest.json() as any).scope).toBe("/inbox");
-    for (const size of [180, 192, 512]) {
-      const icon = await call(`/app/icon-${size}.png`);
-      expect(icon.status).toBe(200);
+    for (const path of ["/app/apple-touch-icon.png", "/app/icon-192.png", "/app/icon-512.png", "/app/icon-maskable-512.png", "/app/favicon-32.png", "/app/favicon.svg", "/app/favicon.ico", "/favicon.ico"]) {
+      const icon = await call(path);
+      expect(icon.status, path).toBe(200);
       expect(icon.headers.get("Cache-Control")).toContain("max-age=604800");
+      expect(icon.headers.get("X-Content-Type-Options")).toBe("nosniff");
     }
+    expect((await call("/app/icon-180.png")).status).toBe(404); // replaced by /app/apple-touch-icon.png
     expect((await call("/app/nope")).status).toBe(404);
     expect((await call("/app/manifest.webmanifest", { method: "POST" })).status).toBe(405);
     // The old protected locations are gone.
@@ -351,14 +356,41 @@ describe("inbox page and PWA assets", () => {
         expect(source).toContain("if (!saveDraft()) {"); // a started answer is stored, not lost
       }
     }
-    for (const size of [180, 192, 512]) {
-      const icon = await call(`/app/icon-${size}.png`);
+    // PNG: signature, IHDR size, colour type (2 = RGB, opaque; 6 = RGBA). iOS shows transparency in a
+    // home-screen icon as black, so the apple-touch-icon and the maskable icon must be opaque.
+    const pngs: [string, number, number][] = [
+      ["/app/apple-touch-icon.png", 180, 2],
+      ["/app/icon-maskable-512.png", 512, 2],
+      ["/app/icon-192.png", 192, 6],
+      ["/app/icon-512.png", 512, 6],
+      ["/app/favicon-32.png", 32, 6],
+    ];
+    for (const [path, size, colourType] of pngs) {
+      const icon = await call(path);
       expect(icon.headers.get("Content-Type")).toBe("image/png");
       const bytes = new Uint8Array(await icon.arrayBuffer());
       expect([...bytes.slice(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-      expect(new DataView(bytes.buffer).getUint32(16)).toBe(size); // IHDR width
-      expect(bytes.length).toBeLessThan(8000);
+      const view = new DataView(bytes.buffer);
+      expect(view.getUint32(16), path).toBe(size); // IHDR width
+      expect(view.getUint32(20), path).toBe(size); // IHDR height
+      expect(bytes[25], path).toBe(colourType);
+      expect(bytes.length).toBeLessThan(40_000);
     }
+    const svg = await call("/app/favicon.svg");
+    expect(svg.headers.get("Content-Type")).toBe("image/svg+xml");
+    const svgText = await svg.text();
+    expect(svgText).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+    expect(svgText).not.toMatch(/<script|href=|on[a-z]+=/i); // served from our origin: nothing active in it
+    for (const path of ["/app/favicon.ico", "/favicon.ico"]) {
+      const ico = await call(path);
+      expect(ico.headers.get("Content-Type")).toBe("image/x-icon");
+      expect([...new Uint8Array(await ico.arrayBuffer()).slice(0, 4)]).toEqual([0, 0, 1, 0]); // ICONDIR, type 1 = icon
+    }
+    const m = (await (await call("/app/manifest.webmanifest")).json()) as { icons: { src: string; purpose: string }[]; theme_color: string; background_color: string };
+    expect(m.icons).toContainEqual(expect.objectContaining({ src: "/app/icon-maskable-512.png", sizes: "512x512", purpose: "maskable" }));
+    expect(m.icons).toContainEqual(expect.objectContaining({ src: "/app/icon-192.png", sizes: "192x192", purpose: "any" }));
+    expect(m.theme_color).toBe(BRAND_COLORS.bg);
+    expect(m.background_color).toBe(BRAND_COLORS.bg);
     expect((await call("/inbox/nope.js", { headers: await ownerHeaders() })).status).toBe(404);
   });
 

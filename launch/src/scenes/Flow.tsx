@@ -1,6 +1,6 @@
 import React from "react";
 import { AbsoluteFill, Img, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { C, mono, sans } from "../theme";
+import { B, C, mono, sans } from "../theme";
 import { Backdrop, Glow, Line, Logo, Phone, Tap, Terminal, ease, rise, useLayout } from "../ui";
 
 // Real inbox UI, rendered at 2x from the Worker (see launch/README.md). Image px are 780 wide.
@@ -19,8 +19,8 @@ export const T = {
   received: 496,
 };
 
-const K: React.FC<{ k: string }> = ({ k }) => <span style={{ color: "#9fb0ff" }}>"{k}"</span>;
-const S: React.FC<{ s: string }> = ({ s }) => <span style={{ color: "#e8e9ee" }}>"{s}"</span>;
+const K: React.FC<{ k: string }> = ({ k }) => <span style={{ color: B.glow ? "#9fb0ff" : C.muted }}>"{k}"</span>;
+const S: React.FC<{ s: string }> = ({ s }) => <span style={{ color: C.fg }}>"{s}"</span>;
 const P: React.FC<{ children: React.ReactNode }> = ({ children }) => <span style={{ color: C.dim }}>{children}</span>;
 
 const lines = (): Line[] => {
@@ -51,12 +51,12 @@ const STEPS = ["Agent asks", "Phone buzzes", "One tap", "Agent continues"];
 
 const Stepper: React.FC<{ active: number; size: number; compact?: boolean }> = ({ active, size, compact }) =>
   compact ? (
-    <div style={{ fontFamily: mono, fontSize: size, textAlign: "center", color: C.fg }}>
+    <div style={{ fontFamily: mono, fontSize: size, color: C.fg }}>
       <span style={{ color: C.to }}>{String(active + 1).padStart(2, "0")}</span>
       <span style={{ color: C.dim }}> / 04 </span> {STEPS[active]}
     </div>
   ) : (
-    <div style={{ display: "flex", gap: size * 1.1, fontFamily: mono, fontSize: size, justifyContent: "center" }}>
+    <div style={{ display: "flex", gap: size * 1.1, fontFamily: mono, fontSize: size }}>
       {STEPS.map((s, i) => (
         <div key={s} style={{ color: i === active ? C.fg : C.dim, display: "flex", alignItems: "center", gap: size * 0.45 }}>
           <span style={{ color: i === active ? C.to : C.dim }}>{String(i + 1).padStart(2, "0")}</span>
@@ -72,7 +72,7 @@ const LockScreen: React.FC<{ w: number }> = ({ w }) => {
   const u = w / 390; // css px of a 390 px wide phone
   const drop = rise(f, fps, T.push, 34);
   return (
-    <AbsoluteFill style={{ background: `radial-gradient(120% 70% at 30% 0%, ${C.from}55, transparent 60%), radial-gradient(90% 60% at 100% 100%, ${C.to}44, transparent 60%), #05060a` }}>
+    <AbsoluteFill style={{ background: B.glow ? `radial-gradient(120% 70% at 30% 0%, ${C.from}55, transparent 60%), radial-gradient(90% 60% at 100% 100%, ${C.to}44, transparent 60%), #05060a` : "#171614" }}>
       <div style={{ position: "absolute", top: 70 * u, width: "100%", textAlign: "center", fontFamily: sans, color: "rgba(255,255,255,.92)" }}>
         <div style={{ fontSize: 17 * u, fontWeight: 500, opacity: 0.8 }}>Thursday</div>
         <div style={{ fontSize: 84 * u, fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.05 }}>4:12</div>
@@ -85,9 +85,7 @@ const LockScreen: React.FC<{ w: number }> = ({ w }) => {
           top: 250 * u,
           padding: 14 * u,
           borderRadius: 22 * u,
-          background: "rgba(48,50,60,.72)",
-          backdropFilter: "blur(20px)",
-          boxShadow: "0 10px 40px rgba(0,0,0,.4)",
+          background: B.glow ? "rgba(48,50,60,.72)" : "#2a2926",
           fontFamily: sans,
           color: "#fff",
           display: "flex",
@@ -96,8 +94,8 @@ const LockScreen: React.FC<{ w: number }> = ({ w }) => {
           transform: `translateY(${(1 - drop) * -40 * u}px) scale(${0.96 + 0.04 * drop})`,
         }}
       >
-        <div style={{ width: 38 * u, height: 38 * u, borderRadius: 9 * u, background: "#0b0d14", display: "grid", placeItems: "center", flex: "none" }}>
-          <Logo size={28 * u} />
+        <div style={{ width: 38 * u, height: 38 * u, borderRadius: 9 * u, background: B.icon.bg, boxShadow: `0 0 0 1px ${C.line}`, display: "grid", placeItems: "center", flex: "none" }}>
+          <Logo size={30 * u} small />
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: 15 * u, fontWeight: 600 }}>
@@ -138,21 +136,21 @@ const Screen: React.FC<{ w: number }> = ({ w }) => {
 export const Flow: React.FC = () => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const { vertical } = useLayout();
+  const { vertical, margin } = useLayout();
   const active = f < T.push - 10 ? 0 : f < T.scroll[0] ? 1 : f < T.received ? 2 : 3;
   const phoneIn = rise(f, fps, T.phoneIn, 50);
   const w = vertical ? 540 : 400;
   const frameW = w + Math.round(w * 0.035) * 2;
   const term = vertical
-    ? { left: 60, top: 150, width: 960, font: 19 }
-    : { left: 90, top: 200, width: 1040, font: 22 };
+    ? { left: margin, top: 150, width: 1080 - 2 * margin, font: 19 }
+    : { left: margin, top: 200, width: 1040, font: 22 };
   const phone = vertical ? { left: (1080 - frameW) / 2, top: 690 } : { left: 1320, top: 125 };
   return (
     <AbsoluteFill>
       <Backdrop />
       <Glow size={900} x={vertical ? "50%" : "76%"} y={vertical ? "68%" : "52%"} opacity={0.55 * phoneIn} />
-      <div style={{ position: "absolute", top: vertical ? 74 : 70, left: 0, right: 0, opacity: ease(f, 0, 20) }}>
-        <Stepper active={active} size={vertical ? 34 : 26} compact={vertical} />
+      <div style={{ position: "absolute", top: vertical ? 74 : 108, left: margin, right: margin, opacity: ease(f, 0, 20) }}>
+        <Stepper active={active} size={vertical ? 34 : 28} compact={vertical} />
       </div>
       <Terminal
         title="~/repo · codex · MCP"

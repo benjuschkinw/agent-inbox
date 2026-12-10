@@ -51,21 +51,22 @@ export const MARKS: Record<MarkId, MarkDef> = {
     },
     small: { stroke: 6, paths: ["M8 31 H21 L24.5 37 H39.5 L43 31 H56 V45 A8 8 0 0 1 48 53 H16 A8 8 0 0 1 8 45 Z", "M21.5 11 L30.5 18 L21.5 25"] },
   },
-  // Signal: an open tray; the open question (accent dot) rests in the gap of its lip.
-  // Counters equal the stroke: cap end to dot edge = 2 units.
+  // Signal: one closed tray whose rim dips around the open question (accent dot) it holds.
+  // Counter between dot and cradle ≈ the stroke; the dot's centre sits on the rim line; the whole
+  // figure (dot top to tray bottom) is centred on the grid.
   signal: {
     grid: 24,
     caps: "round",
     joins: "round",
     display: {
       stroke: 2,
-      paths: ["M6.25 7.75 H3.5 V14.75 A3.5 3.5 0 0 0 7 18.25 H17 A3.5 3.5 0 0 0 20.5 14.75 V7.75 H17.75"],
-      accent: { kind: "circle", cx: 12, cy: 7.75, r: 2.8 }, // r 2.75 + optical overshoot
+      paths: ["M6.8 7.8 A5.2 5.2 0 0 0 17.2 7.8 H22 V14.8 A3 3 0 0 1 19 17.8 H5 A3 3 0 0 1 2 14.8 V7.8 Z"],
+      accent: { kind: "circle", cx: 12, cy: 7.8, r: 2.6 },
     },
     small: {
-      stroke: 2.75,
-      paths: ["M5.75 7.5 H3.25 V15 A3.25 3.25 0 0 0 6.5 18.25 H17.5 A3.25 3.25 0 0 0 20.75 15 V7.5 H18.25"],
-      accent: { kind: "circle", cx: 12, cy: 7.5, r: 3.2 },
+      stroke: 2.6,
+      paths: ["M6.35 7.35 A5.65 5.65 0 0 0 17.65 7.35 H22.25 V15.35 A3 3 0 0 1 19.25 18.35 H4.75 A3 3 0 0 1 1.75 15.35 V7.35 Z"],
+      accent: { kind: "circle", cx: 12, cy: 7.35, r: 3 },
     },
   },
   // Post: an open tray holding the prompt: `›` and the cursor (accent) sit inside it, one picture.

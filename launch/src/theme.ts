@@ -35,9 +35,13 @@ export const C = {
   accent: B.accent,
   from: B.gradient?.[0] ?? B.accent,
   to: B.gradient?.[1] ?? B.accent,
-  green: "#4ade80",
-  orange: "#ffa366",
+  // Status colours: the classic look keeps its neon pair; the new brands use one calm green and the accent.
+  green: B.glow ? "#4ade80" : "#8cc084",
+  orange: B.glow ? "#ffa366" : B.accent,
 };
 export const GRAD = B.gradient ? `linear-gradient(100deg, ${B.gradient[0]}, ${B.gradient[1]})` : B.accent;
 export const EASE = Easing.bezier(0.16, 1, 0.3, 1);
 export const FPS = 60;
+
+/** Shared left margin (px at a 1080 px short side): every scene aligns text to it. */
+export const MARGIN = { landscape: 140, portrait: 72 };

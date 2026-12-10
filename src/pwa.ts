@@ -1,3 +1,4 @@
+import { BRAND_COLORS, ICONS } from "./brand-icons";
 import { parseVapid } from "./config";
 import { checkCsrf } from "./csrf";
 import type { Env } from "./env";
@@ -13,7 +14,6 @@ import { dashboardVersion } from "./version";
  */
 
 const MAX_SUBSCRIBE_BODY = 4 * 1024;
-const ICON_SIZES = [180, 192, 512] as const;
 /** 90 s of audio is well under 1.5 MB in Opus or AAC; 3 MB leaves room without letting the route be abused. */
 const MAX_AUDIO_BYTES = 3 * 1024 * 1024;
 const TRANSCRIBE_TIMEOUT_MS = 25_000;
@@ -29,7 +29,7 @@ export const PWA_PATHS = new Set(["/inbox/sw.js", "/inbox/push.js", "/inbox/voic
  * Public by design (no Access check): iOS and Chrome may fetch the manifest and icons without
  * cookies, and they contain nothing sensitive. The Access application only covers /inbox, /inbox/*, /authorize.
  */
-export const PUBLIC_PWA_PATHS = new Set(["/app/manifest.webmanifest", ...ICON_SIZES.map((size) => `/app/icon-${size}.png`)]);
+export const PUBLIC_PWA_PATHS = new Set(["/app/manifest.webmanifest", ...Object.keys(ICONS)]);
 
 function assetResponse(body: BodyInit, contentType: string, cache = "no-store"): Response {
   const headers = securityHeaders(null, { restrictFormAction: false });
@@ -58,11 +58,14 @@ const manifest = (lang: Lang): string => {
     start_url: "/inbox",
     scope: "/inbox", // no trailing slash: covers /inbox and /inbox/...
     display: "standalone",
-    background_color: "#f5f5f7",
-    theme_color: "#f5f5f7",
+    // Splash and task-switcher colour: the icon tile's own colour, so the launch screen and icon read as one.
+    background_color: BRAND_COLORS.bg,
+    theme_color: BRAND_COLORS.bg,
     icons: [
       { src: "/app/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/app/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/app/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: "/app/favicon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
     ],
   });
 };
@@ -668,83 +671,17 @@ const BULK_SCRIPT = `"use strict";
 })();
 `;
 
-// ---------------------------------------------------------------- generated icon (no binary asset in the repo)
+// ---------------------------------------------------------------- icons (bytes generated from launch/, see src/brand-icons.ts)
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
+const iconBytes = new Map<string, Uint8Array>();
+
+function iconBody(path: string, base64: string): Uint8Array {
+  let bytes = iconBytes.get(path);
+  if (!bytes) {
+    bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    iconBytes.set(path, bytes);
   }
-  return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  for (const b of bytes) c = (CRC_TABLE[(c ^ b) & 0xff] as number) ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function pngChunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length);
-  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
-  return out;
-}
-
-async function deflate(raw: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate")); // zlib container, as PNG requires
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
-const iconCache = new Map<number, Promise<Uint8Array>>();
-
-/** Solid blue square with a white "inbox tray" block; RGB, 8 bit. Compresses to a few hundred bytes. */
-function buildIcon(size: number): Promise<Uint8Array> {
-  let cached = iconCache.get(size);
-  if (!cached) {
-    cached = (async () => {
-      const stride = size * 3 + 1;
-      const raw = new Uint8Array(stride * size);
-      const lo = Math.floor(size * 0.28);
-      const hi = Math.ceil(size * 0.72);
-      for (let y = 0; y < size; y++) {
-        raw[y * stride] = 0; // filter: none
-        for (let x = 0; x < size; x++) {
-          const inside = x >= lo && x < hi && y >= lo && y < hi;
-          const o = y * stride + 1 + x * 3;
-          raw[o] = inside ? 255 : 0x1f;
-          raw[o + 1] = inside ? 255 : 0x5f;
-          raw[o + 2] = inside ? 255 : 0x8b;
-        }
-      }
-      const header = new Uint8Array(13);
-      const view = new DataView(header.buffer);
-      view.setUint32(0, size);
-      view.setUint32(4, size);
-      header[8] = 8; // bit depth
-      header[9] = 2; // colour type: RGB
-      const parts = [
-        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        pngChunk("IHDR", header),
-        pngChunk("IDAT", await deflate(raw)),
-        pngChunk("IEND", new Uint8Array(0)),
-      ];
-      const png = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-      let offset = 0;
-      for (const part of parts) {
-        png.set(part, offset);
-        offset += part.length;
-      }
-      return png;
-    })();
-    iconCache.set(size, cached);
-  }
-  return cached;
+  return bytes;
 }
 
 // ---------------------------------------------------------------- routes
@@ -763,8 +700,8 @@ export async function handlePublicPwa(request: Request, env: Env, path: string):
     // the page also links it with ?lang= so caches keyed on the old URL are bypassed.
     return assetResponse(manifest(langOf(env)), "application/manifest+json; charset=utf-8", "public, no-cache");
   }
-  const size = ICON_SIZES.find((s) => path === `/app/icon-${s}.png`);
-  if (size) return assetResponse(await buildIcon(size), "image/png", "public, max-age=604800");
+  const icon = Object.hasOwn(ICONS, path) ? ICONS[path] : undefined;
+  if (icon) return assetResponse(iconBody(path, icon.base64), icon.type, "public, max-age=604800");
   return json(404, { error: messagesOf(env).notFound });
 }
 

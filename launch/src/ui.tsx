@@ -1,20 +1,20 @@
 import React from "react";
-import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { MARKS } from "./logo";
-import { B, C, EASE, GRAD, mono, sans } from "./theme";
+import { B, C, EASE, GRAD, MARGIN, mono, sans } from "./theme";
 
 /** Portrait (9:16) or landscape (16:9). Sizes are authored for a 1080 px short side. */
 export function useLayout() {
   const { width, height } = useVideoConfig();
-  return { vertical: height > width, width, height };
+  const vertical = height > width;
+  return { vertical, width, height, margin: vertical ? MARGIN.portrait : MARGIN.landscape };
 }
 
 export const ease = (frame: number, from: number, to: number, out: [number, number] = [0, 1]) =>
   interpolate(frame, [from, to], out, { easing: EASE, extrapolateLeft: "clamp", extrapolateRight: "clamp" });
 
-/** Calm spring without overshoot. */
-export const rise = (frame: number, fps: number, delay = 0, durationInFrames = 40) =>
-  spring({ frame: frame - delay, fps, config: { damping: 200 }, durationInFrames });
+/** Entrance progress 0..1 on the same easing curve as everything else (one easing family). */
+export const rise = (frame: number, _fps: number, delay = 0, durationInFrames = 40) => ease(frame, delay, delay + durationInFrames);
 
 /** Scene wrapper: fades in and out at the edges of its Sequence. */
 export const Scene: React.FC<{ duration: number; fadeIn?: number; fadeOut?: number; children: React.ReactNode }> = ({
@@ -28,9 +28,10 @@ export const Scene: React.FC<{ duration: number; fadeIn?: number; fadeOut?: numb
   return <AbsoluteFill style={{ opacity }}>{children}</AbsoluteFill>;
 };
 
-/** Near-black stage with a faint dot grid and vignette. */
+/** Flat stage; only the classic look keeps its dot grid. */
 export const Backdrop: React.FC = () => (
   <AbsoluteFill style={{ background: C.bg }}>
+    {B.glow ? (
     <AbsoluteFill
       style={{
         backgroundImage: `radial-gradient(${B.grid} 1.2px, transparent 1.2px)`,
@@ -39,6 +40,7 @@ export const Backdrop: React.FC = () => (
         WebkitMaskImage: "radial-gradient(ellipse at 50% 45%, black 10%, transparent 70%)",
       }}
     />
+    ) : null}
   </AbsoluteFill>
 );
 
@@ -61,7 +63,7 @@ export const Glow: React.FC<{ x?: string; y?: string; size: number; opacity?: nu
   />
 );
 
-/** The emphasised second line of the claim: gradient (classic), muted, or a highlighter stroke (post). */
+/** The payoff line of a two-line claim: gradient (classic), highlighter stroke (post) or full colour after a muted set-up (bright). */
 export const GradientText: React.FC<{ children: React.ReactNode; style?: React.CSSProperties }> = ({ children, style }) => {
   if (B.emphasis === "gradient")
     return <span style={{ background: GRAD, WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", ...style }}>{children}</span>;
@@ -71,8 +73,11 @@ export const GradientText: React.FC<{ children: React.ReactNode; style?: React.C
         {children}
       </span>
     );
-  return <span style={{ color: C.muted, ...style }}>{children}</span>;
+  return <span style={{ color: C.fg, ...style }}>{children}</span>;
 };
+
+/** Colour of the set-up line before a payoff line. */
+export const setupColor = B.emphasis === "bright" ? C.muted : C.fg;
 
 /** The brand's mark, optionally drawn on (progress 0..1); the accent element fades in last. */
 export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; variant?: "brand" | "mono"; small?: boolean; color?: string; accent?: string }> = ({
@@ -121,7 +126,7 @@ export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; 
 
 /** Mark + wordmark, the lockup used on the end card and the stills. */
 export const Lockup: React.FC<{ size: number; color?: string; accent?: string; variant?: "brand" | "mono" }> = ({ size, color, accent, variant }) => (
-  <div style={{ display: "flex", alignItems: "center", gap: size * 0.3 }}>
+  <div style={{ display: "flex", alignItems: "center", gap: size * 0.22 }}>
     <Logo size={size} color={color} accent={accent} variant={variant} />
     <span
       style={{
@@ -151,8 +156,8 @@ export const Phone: React.FC<{ w: number; children: React.ReactNode; style?: Rea
         height: h + bezel * 2,
         padding: bezel,
         borderRadius: w * 0.15,
-        background: "linear-gradient(160deg,#2a2d36,#121319 40%,#0b0c10)",
-        boxShadow: `0 0 0 1.5px rgba(255,255,255,.08), 0 40px 120px rgba(0,0,0,.6), 0 0 160px ${C.from}22`,
+        background: B.glow ? "linear-gradient(160deg,#2a2d36,#121319 40%,#0b0c10)" : "#1c1b19",
+        boxShadow: B.glow ? `0 0 0 1.5px rgba(255,255,255,.08), 0 40px 120px rgba(0,0,0,.6), 0 0 160px ${C.from}22` : `0 0 0 1.5px ${C.line}`,
         ...style,
       }}
     >
@@ -197,8 +202,8 @@ export const Terminal: React.FC<{
         width,
         height,
         borderRadius: 22,
-        background: "rgba(13,15,20,.88)",
-        boxShadow: "0 0 0 1.5px rgba(255,255,255,.07), 0 30px 90px rgba(0,0,0,.5)",
+        background: B.glow ? "rgba(13,15,20,.88)" : C.panel,
+        boxShadow: B.glow ? "0 0 0 1.5px rgba(255,255,255,.07), 0 30px 90px rgba(0,0,0,.5)" : `0 0 0 1.5px ${C.line}`,
         fontFamily: mono,
         fontSize: font,
         lineHeight: 1.55,

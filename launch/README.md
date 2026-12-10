@@ -23,10 +23,17 @@ one, otherwise Remotion downloads its own headless Chrome.
 ## Brands
 
 All colours, fonts, wordmark settings and the choice of mark live in `src/brands.ts` (plain data, also read by
-`render.mjs`); the mark geometry lives in `src/logo.ts`. `ACTIVE_BRAND` is the default; `--brand=<id>` renders any
-other one. Directions: `classic` (the launch look), `signal`, `post`, `mono`. The new marks are drawn on a 24-unit grid
-and have a heavier `small` cut for 16/32 px. `post` is a light brand: its end card and stills are done, but the full
-video would still need light-mode UI captures and light terminal panels before it can ship in that direction.
+`render.mjs`); the mark geometry lives in `src/logo.ts`. `ACTIVE_BRAND` (now `signal`) is what ships; `--brand=<id>`
+renders another direction. Directions: `classic` (the first launch look), `signal`, `post`, `mono`. The new marks are
+drawn on a 24-unit grid and have a heavier `small` cut for 16/32 px.
+
+Signal: near-black `#0d0d0c`, paper white `#f2efe8`, one amber accent `#ff9f0a` (`#e88600` on light backgrounds),
+Inter Tight for the wordmark and headlines, Geist Mono for terminal text. The mark is one closed tray whose rim dips
+around the amber dot it holds: the open question waiting for you. Amber appears only on that dot and on "waiting"
+states. Every scene aligns its text to one left margin; all motion uses one easing curve.
+
+`post` is a light brand: its end card and stills are done, but the full video would still need light-mode UI captures
+and light terminal panels before it could ship in that direction.
 
 ## What is where
 
@@ -47,13 +54,15 @@ video would still need light-mode UI captures and light terminal panels before i
 
 - `launch-16x9.mp4`, `launch-9x16.mp4`, `launch-loop.mp4`, `launch.gif`
 - `social-preview.png` (1280×640, for GitHub's social preview), `og.png` (1200×630)
-- `logo.svg` (gradient), `logo-mono.svg` (light on dark), `logo-mono-dark.svg` (dark on light), `logo-icon.svg`,
+- `logo.svg` (brand colours), `logo-mono.svg` (light on dark), `logo-mono-dark.svg` (dark on light), `logo-icon.svg`,
   `logo.png` (1024 px, transparent)
-- `icon-180.png`, `icon-192.png`, `icon-512.png` (full-bleed app icons; platforms apply their own mask),
-  `favicon.svg`, `favicon-32.png`, `favicon-48.png`, `favicon.ico`
+- `apple-touch-icon.png` (180 px, opaque, full bleed: iOS applies its own mask), `icon-192.png` and `icon-512.png`
+  (manifest `any`: rounded tile, transparent corners), `icon-maskable-512.png` (manifest `maskable`: full bleed, mark
+  inside the 80 % safe circle), `favicon.svg`, `favicon-32.png`, `favicon-48.png`, `favicon.ico`
+- `explore/brand-exploration.png`: the brand comparison sheet (`node render.mjs explore`)
 
-The Worker still draws its own PWA icon in `src/pwa.ts` (generated at runtime so the Worker ships no binary asset).
-These icon files are ready if that changes.
+`node render.mjs stills` also writes `../src/brand-icons.ts`: the app icons and the brand colours the Worker serves
+(`/app/*.png`, `/app/favicon.svg`, `/favicon.ico`, manifest `theme_color`). Commit it together with the outputs.
 
 ## The UI screenshots are real
 

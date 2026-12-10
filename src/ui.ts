@@ -283,7 +283,9 @@ function renderJobs(m: Messages, jobs: Job[], now: number): string {
 
 // Manifest and icons are public (/app/*, outside the Access paths) so they load without cookies.
 const pwaHead = (m: Messages, lang: Lang): string => `<link rel="manifest" href="/app/manifest.webmanifest?lang=${lang}">
-<link rel="apple-touch-icon" href="/app/icon-180.png">
+<link rel="icon" href="/app/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/app/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/app/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="${esc(m.appName)}">
