@@ -1,56 +1,59 @@
 import React from "react";
-import { AbsoluteFill, Img, Sequence, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, Img, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
 import { B, C, mono, sans } from "../theme";
 import { Backdrop, Glow, Headline, ease, useLayout } from "../ui";
 
 export const CUT = 120; // 2 s per feature
+const CLAMP = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+
+/** A window onto real UI screenshots (2x, 780 px wide): layers cross-fade, `y` pans in image pixels. */
+const Screen: React.FC<{ layers: [string, number][]; y: number; scale: number; h?: number; children?: React.ReactNode }> = ({ layers, y, scale, h = 1090, children }) => (
+  <div style={{ position: "relative", width: 780 * scale, height: h * scale, overflow: "hidden", borderRadius: 28 * scale, boxShadow: `0 0 0 1.5px ${C.line}`, background: C.bg }}>
+    {layers.map(([src, o]) => (
+      <Img key={src} src={staticFile(`ui/${src}.png`)} style={{ position: "absolute", left: 0, top: -y * scale, width: 780 * scale, opacity: o }} />
+    ))}
+    <div style={{ position: "absolute", left: 0, top: -y * scale, width: 780 * scale }}>{children}</div>
+  </div>
+);
 
 /** Running tab, cropped from the real UI screenshot (jobs only). */
 const Running: React.FC<{ scale: number }> = ({ scale }) => {
   const f = useCurrentFrame();
-  const w = 780 * scale;
-  return (
-    <div style={{ width: w, height: 1090 * scale, overflow: "hidden", borderRadius: 28 * scale, boxShadow: `0 0 0 1.5px ${C.line}`, background: C.bg }}>
-      <Img src={staticFile("ui/running.png")} style={{ width: w, marginTop: -(744 + ease(f, 0, CUT, [0, 20])) * scale }} />
-    </div>
-  );
+  return <Screen layers={[["running", 1]]} y={744 + ease(f, 0, CUT, [0, 20])} scale={scale} />;
 };
 
-const Voice: React.FC<{ s: number }> = ({ s }) => {
+/** The real answer field: a live waveform while recording, then the transcript lands in the field. */
+const Voice: React.FC<{ scale: number }> = ({ scale }) => {
   const f = useCurrentFrame();
-  const bars = 28;
-  const text = "Fix the test first, then merge.";
-  const typed = Math.max(0, Math.min(text.length, Math.floor((f - 34) / 1.6)));
+  const done = ease(f, 70, 80);
+  const bars = 30;
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 40 * s }}>
-      <div style={{ display: "flex", gap: 10 * s, alignItems: "center", height: 180 * s }}>
+    <Screen layers={[["voice-rec", 1], ["voice-done", done]]} y={1250 + ease(f, 0, CUT, [0, 30])} scale={scale}>
+      {/* textarea of the first card: x 74–706, y 1872–2108 in image pixels */}
+      <div style={{ position: "absolute", left: 104 * scale, top: 1890 * scale, width: 572 * scale, height: 200 * scale, display: "flex", gap: 8 * scale, alignItems: "center", opacity: 1 - done }}>
         {Array.from({ length: bars }, (_, i) => {
-          const amp = 0.25 + 0.75 * Math.abs(Math.sin(i * 0.9 + f / 6) * Math.cos(i * 0.37 - f / 11));
-          const live = f < 70 ? 1 : ease(f, 70, 86, [1, 0.15]);
-          return <div key={i} style={{ width: 10 * s, height: 180 * s * (0.08 + amp * live * 0.92), borderRadius: 6 * s, background: B.glow ? `linear-gradient(180deg, ${C.to}, ${C.from})` : C.accent }} />;
+          const amp = 0.2 + 0.8 * Math.abs(Math.sin(i * 0.9 + f / 5) * Math.cos(i * 0.37 - f / 9));
+          return <div key={i} style={{ flex: 1, height: `${12 + amp * 80}%`, borderRadius: 6 * scale, background: C.accent }} />;
         })}
       </div>
-      <div style={{ fontFamily: sans, fontSize: 40 * s, color: C.fg, minHeight: 50 * s }}>
-        {typed > 0 ? `“${text.slice(0, typed)}${typed === text.length ? "”" : ""}` : "\u00a0"}
-      </div>
-    </div>
+    </Screen>
   );
 };
 
 const Key: React.FC<{ k: string; down: boolean; s: number }> = ({ k, down, s }) => (
   <div
     style={{
-      width: 132 * s,
-      height: 132 * s,
-      borderRadius: 24 * s,
+      width: 112 * s,
+      height: 112 * s,
+      borderRadius: 22 * s,
       display: "grid",
       placeItems: "center",
       fontFamily: sans,
-      fontWeight: 500,
-      fontSize: 56 * s,
-      color: down ? C.fg : C.muted,
-      background: down ? C.panel : C.bg,
-      boxShadow: down ? `0 0 0 2px ${C.accent}` : `0 0 0 1.5px ${C.line}, 0 6px 0 ${C.panel}`,
+      fontWeight: 600,
+      fontSize: 52 * s,
+      color: down ? C.bg : C.fg,
+      background: down ? C.accent : C.panel,
+      boxShadow: `0 0 0 1.5px ${down ? C.accent : C.line}, 0 ${down ? 2 : 8}px 0 #000`,
       transform: `translateY(${down ? 6 * s : 0}px)`,
     }}
   >
@@ -58,16 +61,26 @@ const Key: React.FC<{ k: string; down: boolean; s: number }> = ({ k, down, s }) 
   </div>
 );
 
-const Keys: React.FC<{ s: number }> = ({ s }) => {
+/** J / K moves the focus ring through the real inbox list; the view follows it. */
+const PRESSES: [number, string][] = [[24, "J"], [60, "J"], [94, "K"]];
+const TOPS = [688, 2270, 3482]; // card tops in image pixels: the view shows the focused card's ring and title
+const Keys: React.FC<{ scale: number }> = ({ scale }) => {
   const f = useCurrentFrame();
-  const seq = ["J", "J", "K", "1"];
-  const pressed = seq[Math.floor((f - 10) / 18)] ?? "";
-  const on = (f - 10) % 18 < 9 && f >= 10;
+  let target = 0; // card focused after each press, independent of the current frame
+  let card = 0;
+  let y = TOPS[0] - 150;
+  for (const [at, k] of PRESSES) {
+    target += k === "J" ? 1 : -1;
+    y = interpolate(f, [at, at + 22], [y, TOPS[target] - 150], { ...CLAMP, easing: Easing.bezier(0.22, 1, 0.36, 1) });
+    if (f >= at) card = target;
+  }
+  const down = PRESSES.find(([at]) => f >= at && f < at + 10)?.[1];
   return (
-    <div style={{ display: "flex", gap: 28 * s }}>
-      {["J", "K", "1", "2", "3"].map((k) => (
-        <Key key={k} k={k} s={s} down={on && pressed === k} />
-      ))}
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 30 * scale }}>
+      <Screen layers={[[`jk${card + 1}`, 1]]} y={y} scale={scale} h={920} />
+      <div style={{ display: "flex", gap: 22 * scale }}>
+        {["J", "K"].map((k) => <Key key={k} k={k} s={scale} down={down === k} />)}
+      </div>
     </div>
   );
 };
@@ -108,13 +121,20 @@ const Guard: React.FC<{ s: number }> = ({ s }) => {
 };
 
 /** One feature: headline on the shared left margin, the proof beside it (landscape) or above it (portrait). */
-const Cut: React.FC<{ line: string; children: React.ReactNode }> = ({ line, children }) => {
+const Cut: React.FC<{ line: string; stack?: boolean; children: React.ReactNode }> = ({ line, stack, children }) => {
   const f = useCurrentFrame();
   const { vertical, margin } = useLayout();
   const o = Math.min(ease(f, 0, 12), ease(f, CUT - 10, CUT, [1, 0]));
   const enter = ease(f, 0, 30, [24, 0]);
   // `\n` marks the landscape line break; portrait wraps naturally at its narrower measure.
   const head = <Headline size={vertical ? 76 : 74} style={{ whiteSpace: "pre-line", transform: `translateY(${enter}px)` }}>{vertical ? line.replace("\n", " ") : line}</Headline>;
+  if (!vertical && stack)
+    return (
+      <AbsoluteFill style={{ opacity: o, padding: `0 ${margin}px`, justifyContent: "center", gap: 70 }}>
+        <Headline size={74} style={{ maxWidth: 1500, transform: `translateY(${enter}px)` }}>{line.replace("\n", " ")}</Headline>
+        <div style={{ transform: `translateY(${enter}px)` }}>{children}</div>
+      </AbsoluteFill>
+    );
   return vertical ? (
     <AbsoluteFill style={{ opacity: o, padding: `0 ${margin}px`, justifyContent: "center", gap: 110 }}>
       <div style={{ alignSelf: "center", transform: `translateY(${enter}px)` }}>{children}</div>
@@ -131,21 +151,21 @@ const Cut: React.FC<{ line: string; children: React.ReactNode }> = ({ line, chil
 /** 20–30 s: one line per feature. */
 export const Features: React.FC = () => {
   const { vertical } = useLayout();
-  const s = vertical ? 1.15 : 1;
-  const cuts: [string, React.ReactNode][] = [
-    ["Running jobs\nat a glance.", <Running scale={vertical ? 1.08 : 0.86} />],
-    ["Answer by voice.", <Voice s={s} />],
-    ["J / K to move.\n1–9 to pick.", <Keys s={vertical ? 1.05 : 1} />],
-    ["Self-hosted on your\nCloudflare Worker.", <Deploy s={vertical ? 1 : 0.9} />],
-    ["OAuth for agents.\nCloudflare Access for you.", <Guard s={vertical ? 1 : 1.1} />],
+  const phone = vertical ? 1.08 : 0.86;
+  const cuts: [string, React.ReactNode, boolean?][] = [
+    ["Running jobs\nat a glance.", <Running scale={phone} />],
+    ["Answer by voice.", <Voice scale={phone} />],
+    ["J / K to jump\nbetween questions.", <Keys scale={phone} />],
+    ["Self-hosted on your\nCloudflare Worker.", <Deploy s={vertical ? 1.05 : 1.5} />, true],
+    ["OAuth for agents.\nCloudflare Access for you.", <Guard s={vertical ? 1.25 : 1.75} />, true],
   ];
   return (
     <AbsoluteFill>
       <Backdrop />
       <Glow size={1000} y="42%" opacity={0.35} />
-      {cuts.map(([line, el], i) => (
+      {cuts.map(([line, el, stack], i) => (
         <Sequence key={i} from={i * CUT} durationInFrames={CUT}>
-          <Cut line={line}>{el}</Cut>
+          <Cut line={line} stack={stack}>{el}</Cut>
         </Sequence>
       ))}
     </AbsoluteFill>
