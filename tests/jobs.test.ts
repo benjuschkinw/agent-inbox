@@ -531,15 +531,21 @@ describe("caps and budget", () => {
     const a = await agent();
     const input = { job: "busy", title: "t", state: "running" as const, schedule: null, note: null, nextRunAt: null, action: null, url: null };
     const now = Date.now();
-    for (let i = 0; i < LIMITS.reportBudget; i++) {
-      expect((await reportJob(env.DB, a.ref, input, now)).kind).toBe("stored");
-    }
+    const bucket = Math.floor(now / LIMITS.reportBudgetWindowMs);
+    // Seed the counter instead of sending reportBudget real reports: 600 sequential writes overran the 5 s test
+    // timeout on a loaded CI runner. The last allowed report and the first refused one still run through reportJob.
+    const seed = (b: number, count: number) =>
+      env.DB.prepare("INSERT INTO job_report_usage (connection_id, bucket, count) VALUES (?1, ?2, ?3)").bind(a.ref.id, b, count).run();
+    await seed(bucket, LIMITS.reportBudget - 1);
+    expect((await reportJob(env.DB, a.ref, input, now)).kind).toBe("stored");
     expect((await reportJob(env.DB, a.ref, input, now)).kind).toBe("budget");
-    const over = await report(a, { job: "busy" }); // same hour bucket (fails only if the hour turns mid-test)
+    // The MCP path reads the real clock; fill the following bucket too, so an hour turning mid-test cannot let it through.
+    await seed(bucket + 1, LIMITS.reportBudget);
+    const over = await report(a, { job: "busy" });
     expect(over.isError).toBe(true);
     expect(over.text).toMatch(/Too many status reports/);
-    // Next hour bucket and other connections are unaffected.
-    expect((await reportJob(env.DB, a.ref, input, now + HOUR)).kind).toBe("stored");
+    // A fresh hour bucket and other connections are unaffected.
+    expect((await reportJob(env.DB, a.ref, input, now + 2 * HOUR)).kind).toBe("stored");
     const b = await agent();
     expect((await reportJob(env.DB, b.ref, input, now)).kind).toBe("stored");
   });
