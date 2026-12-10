@@ -123,7 +123,7 @@ export const Logo: React.FC<{ size: number; draw?: number; blinkFrame?: number; 
         ))}
       </g>
       {a?.kind === "path" ? <path d={a.d} fill={acc} opacity={accentOpacity} transform={`translate(0 ${(1 - drop) * -7})`} /> : null}
-      {ring !== null ? <circle cx={12} cy={10} r={4 + ring * 9} fill="none" stroke={acc} strokeWidth={1.1 * (1 - ring) + 0.2} opacity={1 - ring} /> : null}
+      {ring !== null ? <circle cx={12} cy={10} r={4 + ring * 9} fill="none" stroke={acc} strokeWidth={0.9} opacity={(1 - ring) * 0.95} /> : null}
       {a?.kind === "circle" ? <circle cx={a.cx} cy={a.cy} r={a.r} fill={acc} opacity={accentOpacity} /> : null}
       {a?.kind === "rect" ? <rect x={a.x} y={a.y} width={a.w} height={a.h} rx={a.rx} fill={acc} opacity={accentOpacity} transform={a.rotate ? `rotate(${a.rotate} ${a.x! + a.w! / 2} ${a.y! + a.h! / 2})` : undefined} /> : null}
     </svg>
@@ -262,7 +262,7 @@ export const Pulse: React.FC<{ at: number; size: number; every?: number }> = ({ 
         marginLeft: -size / 2,
         marginTop: -size / 2,
         borderRadius: "50%",
-        border: `${Math.max(2, size * 0.08)}px solid ${C.accent}`,
+        border: `${Math.max(3, size * 0.11)}px solid ${C.accent}`,
         boxSizing: "border-box",
         opacity: 1 - ring,
         transform: `scale(${1 + ring * 2.2})`,
