@@ -28,8 +28,8 @@ renders another direction. Directions: `classic` (the first launch look), `signa
 drawn on a 24-unit grid and have a heavier `small` cut for 16/32 px.
 
 Signal: near-black `#0d0d0c`, paper white `#f2efe8`, one amber accent `#ff9f0a` (`#e88600` on light backgrounds),
-Inter Tight for the wordmark and headlines, Geist Mono for terminal text. The mark is an inbox tray holding one
-tilted amber card: the question someone left for you (picked by blind reading tests). Amber appears only on that card and on
+Inter Tight for the wordmark and headlines, Geist Mono for terminal text. The mark is an inbox tray with one
+amber card inside it, half hidden by the front lip: the question waiting for you (picked by blind reading tests). Amber appears only on that card and on
 "waiting" states. The app UI (`src/html.ts`) uses the same palette: ink/paper buttons, amber only for the Recommended
 chip (dark text), status dots, waiting/urgent badges and the text-field focus halo. Every scene aligns its text to one left margin; all motion uses one easing curve.
 

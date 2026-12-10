@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, Img, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { B, C, mono, sans } from "../theme";
 import { Backdrop, Glow, Line, Logo, Phone, Tap, Terminal, ease, rise, useLayout } from "../ui";
 
@@ -8,19 +8,26 @@ const IMG_W = 780;
 const SCROLL_TO = 1110;
 const TAP_OPTION = { x: 390, y: 1747 };
 const TAP_SEND = { x: 390, y: 2634 };
-/** Where the camera pushes in: the recommendation and the options (image px). */
-const FOCUS_Y = 1690;
+/** Camera focus, in image px from the top of the visible screen: notification → question → options → "sent". */
+const focusY = (f: number) =>
+  f < T.tapPush + 40
+    ? interpolate(f, [T.tapPush, T.tapPush + 40], [560, 820], CLAMP)
+    : f < T.unzoom[1]
+      ? interpolate(f, [T.scroll[0], T.scroll[1]], [820, 1690 - SCROLL_TO], CLAMP)
+      : 900;
+const CLAMP = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
 export const T = {
   phoneIn: 110,
   push: 180,
   tapPush: 260,
   scroll: [320, 400] as const,
-  zoom: [330, 390] as const, // push in on the card while it scrolls
+  zoom: [196, 236] as const, // push in on the notification, then ride along to the question and its options
   tapOption: 420,
   unzoom: [446, 476] as const,
   tapSend: 488,
   received: 508,
+  rezoom: [512, 548] as const, // push in again on "1 answer sent"
 };
 
 const K: React.FC<{ k: string }> = ({ k }) => <span style={{ color: B.glow ? "#9fb0ff" : C.muted }}>"{k}"</span>;
@@ -167,21 +174,21 @@ export const Flow: React.FC = () => {
   const { fps } = useVideoConfig();
   const { vertical, margin } = useLayout();
   // Camera push-in on the phone: 0 → 1 while zooming in, back to 0 before "Send".
-  const push = Math.min(ease(f, T.zoom[0], T.zoom[1]), ease(f, T.unzoom[0], T.unzoom[1], [1, 0]));
+  const push = Math.max(Math.min(ease(f, T.zoom[0], T.zoom[1]), ease(f, T.unzoom[0], T.unzoom[1], [1, 0])), ease(f, T.rezoom[0], T.rezoom[1]));
   const active = f < T.push - 10 ? 0 : f < T.scroll[0] ? 1 : f < T.received ? 2 : 3;
   const phoneIn = rise(f, fps, T.phoneIn, 50);
   const w = vertical ? 540 : 400;
   const frameW = w + Math.round(w * 0.035) * 2;
   const term = vertical
     ? { left: margin, top: 330, width: 1080 - 2 * margin, font: 19 }
-    : { left: margin, top: 400, width: 1040, font: 22 };
+    : { left: margin, top: 560, width: 860, font: 18 };
   const phone = vertical ? { left: (1080 - frameW) / 2, top: 760 } : { left: 1320, top: 125 };
   return (
     <AbsoluteFill>
       <Backdrop />
       <Glow size={900} x={vertical ? "50%" : "76%"} y={vertical ? "68%" : "52%"} opacity={0.55 * phoneIn} />
       <div style={{ position: "absolute", top: vertical ? 74 : 108, left: margin, right: margin, opacity: ease(f, 0, 20) }}>
-        <Stepper active={active} size={vertical ? 34 : 28} compact={vertical} />
+        <Stepper active={active} size={vertical ? 34 : 22} compact={vertical} />
       </div>
       <Terminal
         title="~/repo · codex · MCP"
@@ -190,19 +197,24 @@ export const Flow: React.FC = () => {
         font={term.font}
         style={{ left: term.left, top: term.top, opacity: ease(f, 0, 16) * (1 - 0.75 * push), transform: `translateY(${ease(f, 0, 30, [16, 0])}px)` }}
       />
-      <Caption size={vertical ? 50 : 54} width={vertical ? 1080 - 2 * margin : 740} style={{ left: margin, top: vertical ? 150 : 190 }} />
+      <Caption size={vertical ? 50 : 84} width={vertical ? 1080 - 2 * margin : 860} style={{ left: margin, top: vertical ? 150 : 170 }} />
       {(() => {
         // The push-in keeps the card's focus point F on screen and carries it to the target point.
         const bezel = Math.round(w * 0.035);
         const k = w / IMG_W;
-        const F = { x: phone.left + bezel + w / 2, y: phone.top + bezel + (FOCUS_Y - SCROLL_TO) * k };
-        const target = vertical ? { x: 540, y: 1060 } : { x: 1340, y: 560 };
+        const F = { x: phone.left + bezel + w / 2, y: phone.top + bezel + focusY(f) * k };
+        const target = vertical ? { x: 540, y: 1060 } : { x: 1495, y: 560 };
         const z = 1 + ((vertical ? 1.75 : 2.2) - 1) * push;
+        // The phone lives in its own viewport so the zoomed screen never covers the caption.
+        const clip = vertical ? { left: 0, top: 330 } : { left: 1080, top: 0 };
+        const fade = vertical ? "linear-gradient(to bottom, transparent 0, #000 48px)" : "linear-gradient(to right, transparent 0, #000 48px)";
         return (
+          <div style={{ position: "absolute", ...clip, right: 0, bottom: 0, overflow: "hidden", WebkitMaskImage: fade, maskImage: fade }}>
           <Phone
             w={w}
             style={{
-              ...phone,
+              left: phone.left - clip.left,
+              top: phone.top - clip.top,
               opacity: phoneIn,
               transformOrigin: `${F.x - phone.left}px ${F.y - phone.top}px`,
               transform: `translate(${(target.x - F.x) * push}px, ${(target.y - F.y) * push + (1 - phoneIn) * 80}px) scale(${z})`,
@@ -210,6 +222,7 @@ export const Flow: React.FC = () => {
           >
             <Screen w={w} />
           </Phone>
+          </div>
         );
       })()}
     </AbsoluteFill>

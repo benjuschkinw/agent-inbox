@@ -9,8 +9,9 @@
 export type MarkId = "classic" | "signal" | "post" | "mono";
 
 export interface Accent {
-  kind: "circle" | "rect";
-  // circle: cx, cy, r · rect: x, y, w, h, rx
+  kind: "circle" | "rect" | "path";
+  // circle: cx, cy, r · rect: x, y, w, h, rx · path: d (a filled shape)
+  d?: string;
   cx?: number;
   cy?: number;
   r?: number;
@@ -53,9 +54,10 @@ export const MARKS: Record<MarkId, MarkDef> = {
     },
     small: { stroke: 6, paths: ["M8 31 H21 L24.5 37 H39.5 L43 31 H56 V45 A8 8 0 0 1 48 53 H16 A8 8 0 0 1 8 45 Z", "M21.5 11 L30.5 18 L21.5 25"] },
   },
-  // Signal: the inbox tray (front with its notch, back edge in perspective) holding one tilted amber card:
-  // the question someone left for you. Chosen by blind reading tests: "note waiting in inbox"; the tilt
-  // keeps it from reading as a stock inbox glyph.
+  // Signal: the inbox tray (front with its notch, back edge in perspective) holding one amber card that sits
+  // IN the tray: the front lip hides its lower edge, which follows the notch. The question waiting for you.
+  // Chosen by blind reading tests ("incoming message in tray", craft 9/10). Card edges keep an even gap to
+  // the strokes; all corners share one radius language (round joins, 1.75/2 bottom radius).
   signal: {
     grid: 24,
     caps: "round",
@@ -63,18 +65,18 @@ export const MARKS: Record<MarkId, MarkDef> = {
     display: {
       stroke: 2,
       paths: [
-        "M3 12.25 H8 L9.5 14.75 H14.5 L16 12.25 H21 V16.75 A2.5 2.5 0 0 1 18.5 19.25 H5.5 A2.5 2.5 0 0 1 3 16.75 Z",
+        "M3 12.25 H8 L9.5 14.75 H14.5 L16 12.25 H21 V17.5 A1.75 1.75 0 0 1 19.25 19.25 H4.75 A1.75 1.75 0 0 1 3 17.5 Z",
         "M3 12.25 L5.5 4.75 H18.5 L21 12.25",
       ],
-      accent: { kind: "rect", x: 8.2, y: 6.55, w: 7.6, h: 3.2, rx: 0.75, rotate: -12 },
+      accent: { kind: "path", d: "M8.6 7.4 Q8.6 6.6 9.4 6.6 H14.6 Q15.4 6.6 15.4 7.4 V10.3 L14.1 12.6 H9.9 L8.6 10.3 Z" },
     },
     small: {
       stroke: 2.6,
       paths: [
-        "M2.75 12.5 H7.75 L9.25 15 H14.75 L16.25 12.5 H21.25 V17 A2.75 2.75 0 0 1 18.5 19.75 H5.5 A2.75 2.75 0 0 1 2.75 17 Z",
+        "M2.75 12.5 H7.75 L9.25 15 H14.75 L16.25 12.5 H21.25 V17.75 A2 2 0 0 1 19.25 19.75 H4.75 A2 2 0 0 1 2.75 17.75 Z",
         "M2.75 12.5 L5.25 4.5 H18.75 L21.25 12.5",
       ],
-      accent: { kind: "rect", x: 7.7, y: 7, w: 8.6, h: 3, rx: 0.75, rotate: -10 },
+      accent: { kind: "path", d: "M8.3 7.1 Q8.3 6.4 9 6.4 H15 Q15.7 6.4 15.7 7.1 V10 L14.1 12.6 H9.9 L8.3 10 Z" },
     },
   },
   // Post: an open tray holding the prompt: `›` and the cursor (accent) sit inside it, one picture.
@@ -126,6 +128,7 @@ export function rectRotate(a: Accent): string {
 }
 
 function accentSvg(a: Accent, fill: string): string {
+  if (a.kind === "path") return `<path d="${a.d}" fill="${fill}"/>`;
   return a.kind === "circle"
     ? `<circle cx="${a.cx}" cy="${a.cy}" r="${a.r}" fill="${fill}"/>`
     : `<rect x="${a.x}" y="${a.y}" width="${a.w}" height="${a.h}" rx="${a.rx ?? 0}" fill="${fill}"${rectRotate(a)}/>`;

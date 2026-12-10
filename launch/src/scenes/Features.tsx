@@ -137,7 +137,7 @@ export const Features: React.FC = () => {
     ["Answer by voice.", <Voice s={s} />],
     ["J / K to move.\n1–9 to pick.", <Keys s={vertical ? 1.05 : 1} />],
     ["Self-hosted on your\nCloudflare Worker.", <Deploy s={vertical ? 1 : 0.9} />],
-    ["OAuth for agents.\nCloudflare Access for you.", <Guard s={vertical ? 1 : 0.92} />],
+    ["OAuth for agents.\nCloudflare Access for you.", <Guard s={vertical ? 1 : 1.1} />],
   ];
   return (
     <AbsoluteFill>
