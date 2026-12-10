@@ -173,7 +173,7 @@ const PhoneSection: React.FC = () => {
           </Sequence>
         ))}
       </div>
-      <div style={{ opacity: keys }}>
+      <div style={{ opacity: keys, height: 120 * scale }}>
         <Sequence from={starts[2]} layout="none"><KeyRow scale={scale} /></Sequence>
       </div>
     </div>
