@@ -360,8 +360,9 @@ describe("absolute grant lifetime", () => {
     const createdAt = base - (LIFETIMES.maxGrant - 3600); // one hour of horizon left
     await patchGrant(id, { createdAt, expiresAt: base + LIFETIMES.refreshIdle });
 
-    // Every read of the grant record costs three seconds of wall clock; the grant must still end
-    // at its horizon, not three seconds (per read) later.
+    // Every read of the grant record costs seven seconds of wall clock — deliberately more than
+    // SETTLE_MARGIN, so measuring the budget before the read again would overshoot and fail here.
+    // The grant must still end at its horizon, not one read later.
     let offset = 0;
     const realNow = Date.now.bind(Date);
     const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset * 1000);
@@ -370,7 +371,7 @@ describe("absolute grant lifetime", () => {
         const value = Reflect.get(target, prop, target) as unknown;
         if (prop === "get") {
           return async (key: string, options?: unknown) => {
-            if (typeof key === "string" && key.startsWith("grant:")) offset += 3;
+            if (typeof key === "string" && key.startsWith("grant:")) offset += 7;
             return (target.get as (k: string, o?: unknown) => Promise<unknown>)(key, options);
           };
         }
@@ -384,7 +385,7 @@ describe("absolute grant lifetime", () => {
         { OAUTH_KV: slow },
       );
       expect(refreshed.status).toBe(200);
-      expect(offset).toBeGreaterThanOrEqual(6); // the library's read plus ours
+      expect(offset).toBeGreaterThanOrEqual(14); // the library's read plus ours
     } finally {
       clock.mockRestore();
     }

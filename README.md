@@ -196,8 +196,9 @@ absolute horizon (`LIFETIMES.maxGrant` in `src/grant-lifetime.ts`), counted from
 the library itself wrote. A refresh past the horizon is answered with `invalid_grant` and **revokes** the grant and its
 tokens; the connection, its history and its label stay, so the agent can authorize again and take the connection over
 ("take over an existing connection" on the consent screen). Because the library also caps an access token at the
-grant's remaining lifetime, no token issued from a grant outlives its horizon (a grant may end a few seconds *before*
-it, because the lifetime is measured against a clock read slightly earlier than the one the library stores against).
+grant's remaining lifetime, no token issued from a grant outlives its horizon. It may end up to about a minute
+*before* it: a refresh is only useful if it can hand out a token for Cloudflare KV's minimum window of 60 seconds, so
+inside the last minute the grant ends instead of being renewed.
 
 The ceiling cannot be slid: the creation time is read from KV on every refresh, never taken from the client or from the
 grant's props, and anything unusable in its place ends the grant rather than lifting the limit. A refresh whose KV read
