@@ -5,7 +5,7 @@ import worker from "../src/index";
 import type { Env } from "../src/env";
 import { listJobs, purgeStaleJobs, reportJob } from "../src/store";
 import { LIMITS } from "../src/validate";
-import { inboxPage, installFetchMock, makeStaticToken, rpc, staticConnectionId, staticEnv, tool } from "./helpers";
+import { inboxPage, installFetchMock, makeStaticToken, panelOf, rpc, staticConnectionId, staticEnv, tool } from "./helpers";
 
 beforeAll(() => {
   installFetchMock();
@@ -217,7 +217,7 @@ describe("inbox 'Läuft gerade'", () => {
     await insertJob(a, "j4", { title: "Job-Wartet-4", state: "waiting" });
     await insertJob(a, "j5", { title: "Job-Pausiert-5", state: "paused", lastReportAt: now - 5 * HOUR });
     const { html } = await inboxPage(undefined, "laeuft");
-    expect(html).toMatch(/aria-current="page">Läuft \(\d+\)</);
+    expect(html).toMatch(/aria-selected="true" data-tab="laeuft">Läuft \(\d+\)</);
     for (const [cls, text] of [["running", "läuft"], ["ok", "erfolgreich"], ["failed", "Fehler"], ["waiting", "wartet"], ["paused", "pausiert"]] as const) {
       expect(html).toContain(`<span class="state state-${cls}">${text}</span>`);
     }
@@ -264,14 +264,16 @@ describe("inbox 'Läuft gerade'", () => {
     const offen = (await inboxPage()).html;
     expect(offen).toContain('action="/inbox/answers"');
     expect(offen).toContain("Aktualisieren");
-    expect(offen).not.toContain("Job-Reihenfolge");
-    const nav = offen.slice(offen.indexOf('<nav class="tabs"'), offen.indexOf("</nav>"));
+    expect(panelOf(offen, "offen")).not.toContain("Job-Reihenfolge");
+    expect(panelOf(offen, "laeuft")).toContain("Job-Reihenfolge"); // all panels are in the page
+    const navStart = offen.indexOf('<div class="tabs"');
+    const nav = offen.slice(navStart, offen.indexOf("</div>", navStart));
     const order = ["Offen (", "Später (", "Läuft (", "Verlauf ("].map((label) => nav.indexOf(label));
     expect(order.every((i) => i > -1)).toBe(true);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
     const laeuft = (await inboxPage(undefined, "laeuft")).html;
-    expect(laeuft).toContain("Job-Reihenfolge");
-    expect(laeuft).not.toContain("Frage-Reihenfolge?");
+    expect(panelOf(laeuft, "laeuft")).toContain("Job-Reihenfolge");
+    expect(panelOf(laeuft, "laeuft")).not.toContain("Frage-Reihenfolge?");
   });
 });
 

@@ -13,6 +13,7 @@ import {
   installFetchMock,
   makeStaticToken,
   ownerHeaders,
+  panelOf,
   postAnswer,
   postBulk,
   staticEnv,
@@ -141,11 +142,12 @@ describe("bulk answers", () => {
     const a = await agent();
     const withRec = await ask(a, { question: "Mit Vorschlag", options: ["A", "B"], recommendation: "B" });
     const { html } = await inboxPage();
-    expect(html.match(/<form /g)).toHaveLength(1);
+    const offen = panelOf(html, "offen");
+    expect(offen.match(/<form /g)).toHaveLength(1); // one form per question panel
     expect(html).toContain(`name="choice-${withRec}" value="1" data-rec> B <span class="rec">Empfohlen</span>`);
     expect(html).toContain(`name="text-${withRec}"`);
     expect(html).toContain('<button type="submit">Antworten senden</button>');
-    expect(html).toContain('<button type="button" id="take-suggestions" class="secondary" hidden>Alle Vorschläge übernehmen</button>');
+    expect(offen).toContain('<button type="button" class="secondary take-suggestions" hidden>Alle Vorschläge übernehmen</button>');
     expect(html).toContain('<script src="/inbox/bulk.js" defer></script>');
     expect(html).not.toMatch(/\schecked[\s>]/); // a suggestion is never selected for the user
   });
@@ -155,9 +157,12 @@ describe("page scripts", () => {
   it("shows the keyboard hint only with the question list, not on other tabs", async () => {
     const a = await agent();
     await ask(a, { options: ["A", "B"] });
-    expect((await inboxPage()).html).toContain('class="kb-hint"');
-    expect((await inboxPage(undefined, "laeuft")).html).not.toContain('class="kb-hint"');
-    expect((await inboxPage(undefined, "verlauf")).html).not.toContain('class="kb-hint"');
+    for (const tab of [undefined, "laeuft", "verlauf"]) {
+      const { html } = await inboxPage(undefined, tab);
+      expect(panelOf(html, "offen")).toContain('class="kb-hint"');
+      expect(panelOf(html, "laeuft")).not.toContain('class="kb-hint"');
+      expect(panelOf(html, "verlauf")).not.toContain('class="kb-hint"');
+    }
   });
 
   it("reloads over a started answer and puts it back; waits only for a recording", async () => {
@@ -178,7 +183,7 @@ describe("page scripts", () => {
 
   it("a notification click lands on the Offen tab; background refreshes keep the tab", async () => {
     const push = await (await call("/inbox/push.js", { headers: await ownerHeaders() })).text();
-    expect(push).toContain('const tab = gotoOffen ? "offen" : params.get("tab")');
+    expect(push).toContain('const tab = gotoOffen ? "offen" : currentTab() || params.get("tab")');
     expect(push).toMatch(/data\.hash\) \? data\.hash : "", true\)/); // pf-open only
     expect(push).toContain("refresh(location.hash);"); // visibility refresh: current tab
     expect(push.indexOf("if (!saveDraft()) {")).toBeLessThan(push.indexOf("location.replace(")); // draft stored first
@@ -242,8 +247,9 @@ describe("Später (snooze)", () => {
     const after = tabCounts((await inboxPage()).html);
     expect(after.offen).toBe(before.offen! - 1);
     expect(after.spaeter).toBe(before.spaeter! + 1);
-    expect((await inboxPage(undefined, "offen")).html).not.toContain(`id="item-${id}"`);
-    const later = (await inboxPage(undefined, "spaeter")).html;
+    const both = (await inboxPage(undefined, "offen")).html;
+    expect(panelOf(both, "offen")).not.toContain(`id="item-${id}"`);
+    const later = panelOf(both, "spaeter");
     expect(later).toContain(`id="item-${id}"`);
     expect(later).toContain(`name="back-${id}"`);
     expect(later).not.toContain(`name="later-${id}"`);
@@ -283,7 +289,9 @@ describe("Später (snooze)", () => {
 
   it("falls back to the first tab for an unknown ?tab", async () => {
     const { html } = await inboxPage(undefined, "bogus");
-    expect(html).toMatch(/href="\/inbox\?tab=offen" aria-current="page"/);
+    expect(html).toMatch(/id="tab-offen" aria-controls="panel-offen" aria-selected="true"/);
+    expect(html).toMatch(/<section role="tabpanel" id="panel-offen"[^>]*>/);
+    expect(html).toMatch(/<section role="tabpanel" id="panel-spaeter"[^>]* hidden>/);
   });
 });
 
@@ -397,7 +405,7 @@ describe("urgent, tag and structured context", () => {
 });
 
 describe("dashboard header", () => {
-  const headerOf = (html: string) => html.slice(html.indexOf('<div class="dash">'), html.indexOf("</nav>"));
+  const headerOf = (html: string) => html.slice(html.indexOf('<div class="dash">'), html.indexOf('<div class="tabs"'));
 
   it("counts open questions per agent without snoozed ones and shows the last pickup", async () => {
     const a = await agent();
@@ -410,8 +418,8 @@ describe("dashboard header", () => {
 
     let head = headerOf((await inboxPage()).html);
     expect(head).toMatch(/<span class="num">\d+<\/span><span class="kpi-l">Offen<\/span>/);
-    expect(head).toContain(`<strong>2</strong> ${a.label}<span class="meta">noch nie abgeholt</span>`);
-    expect(head).toContain(`<strong>1</strong> ${b.label}<span class="meta">noch nie abgeholt</span>`);
+    expect(head).toContain(`<strong>2</strong> ${a.label}<span class="meta">hat noch nie nach Antworten gesehen</span>`);
+    expect(head).toContain(`<strong>1</strong> ${b.label}<span class="meta">hat noch nie nach Antworten gesehen</span>`);
 
     expect((await tool(a.token, "check_answers", {}, a.env)).isError).toBe(false);
     const row = await env.DB.prepare("SELECT label, last_check_at FROM connection_pickups WHERE connection_id = ?1")
@@ -421,8 +429,8 @@ describe("dashboard header", () => {
     expect(Math.abs(row!.last_check_at - Date.now())).toBeLessThan(60_000);
 
     head = headerOf((await inboxPage()).html);
-    expect(head).toMatch(new RegExp(`<strong>2</strong> ${a.label}<span class="meta">zuletzt abgeholt vor (wenigen Sekunden|\\d+ Min\\.)</span>`));
-    expect(head).toContain(`<strong>1</strong> ${b.label}<span class="meta">noch nie abgeholt</span>`); // b never checked
+    expect(head).toMatch(new RegExp(`<strong>2</strong> ${a.label}<span class="meta">sah zuletzt vor (wenigen Sekunden|\\d+ Min\\.) nach Antworten</span>`));
+    expect(head).toContain(`<strong>1</strong> ${b.label}<span class="meta">hat noch nie nach Antworten gesehen</span>`); // b never checked
 
     // Upsert: still one row per connection, and a later call moves the time.
     await env.DB.prepare("UPDATE connection_pickups SET last_check_at = ?2 WHERE connection_id = ?1").bind(`static-${a.label}`, Date.now() - 3 * 3_600_000).run();
@@ -463,7 +471,7 @@ describe("dashboard header", () => {
     // Once it has picked up answers (or asks), it is a real agent and shows up again.
     await tool(quiet.token, "check_answers", {}, staticEnv(quiet));
     const after = headerOf(await (await call("/inbox", { headers: await ownerHeaders() }, staticEnv(quiet))).text());
-    expect(after).toContain(`<li class="idle"><strong>0</strong> ${quiet.label}<span class="meta">zuletzt abgeholt`);
+    expect(after).toContain(`<li class="idle"><strong>0</strong> ${quiet.label}<span class="meta">sah zuletzt`);
   });
 
   it("keeps one pickup row per connection however often it checks", async () => {
@@ -523,16 +531,16 @@ describe("bounded lists", () => {
     const parked = await ask(a, { question: "Geparkte Frage" });
     await postBulk({ [`later-${parked}`]: "1" });
     const plain = (await inboxPage()).html;
-    expect(plain).not.toContain(`id="item-${target}"`);
+    expect(panelOf(plain, "offen")).not.toContain(`id="item-${target}"`);
 
     const res = await call(`/inbox?tab=offen&focus=${target}`, { headers: await ownerHeaders() });
-    const html = await res.text();
+    const html = panelOf(await res.text(), "offen");
     expect(html.match(/<article class="item/g)).toHaveLength(LIMITS.maxBulkItems);
     expect(html.indexOf('<article class="item')).toBe(html.indexOf(`<article class="item" id="item-${target}"`));
     expect(html).toContain(`Weitere ${(await openCount(false)) - LIMITS.maxBulkItems} Fragen nach dem Senden.`);
 
     for (const focus of [parked, "not-an-id", "<script>", crypto.randomUUID()]) {
-      const other = await (await call(`/inbox?tab=offen&focus=${encodeURIComponent(focus)}`, { headers: await ownerHeaders() })).text();
+      const other = panelOf(await (await call(`/inbox?tab=offen&focus=${encodeURIComponent(focus)}`, { headers: await ownerHeaders() })).text(), "offen");
       expect(other.match(/<article class="item/g), focus).toHaveLength(LIMITS.maxBulkItems);
       expect(other).not.toContain(`id="item-${target}"`);
       expect(other).not.toContain(`id="item-${parked}"`);
@@ -697,5 +705,116 @@ describe("dashboard version (snappy refresh)", () => {
     expect(push).toContain("if (isBusy()) {");
     expect(push.indexOf("if (!saveDraft()) {")).toBeLessThan(push.indexOf("location.replace("));
     expect(push).toContain('"pf-open"');
+  });
+});
+
+describe("unread answers per agent", () => {
+  const headerOf = (html: string) => html.slice(html.indexOf('<div class="dash">'), html.indexOf('<div class="tabs"'));
+
+  const page = async (a: Agent) => (await (await call("/inbox", { headers: await ownerHeaders() }, a.env)).text());
+
+  it("says how many answers an agent has not read yet and when it last looked", async () => {
+    const a = await agent();
+    const id = await ask(a);
+    const id2 = await ask(a);
+    await postBulk({ [`text-${id}`]: "ja", [`text-${id2}`]: "nein" });
+    let head = headerOf(await page(a));
+    expect(head).toContain(`${a.label}<span class="meta"><span class="unread">2 Antworten noch nicht gelesen</span> &middot; hat noch nie nachgesehen</span>`);
+    expect(head).toContain('id="agents-hint" hidden>Agenten holen Antworten nur ab, wenn sie selbst nachsehen');
+    expect(head).toContain('aria-describedby="agents-hint"');
+    const v1 = await dashboardVersion(env as never);
+
+    await tool(a.token, "check_answers", {}, a.env);
+    head = headerOf(await page(a));
+    expect(head).toMatch(new RegExp(`${a.label}<span class="meta">sah zuletzt vor (wenigen Sekunden|\\d+ Min\\.) nach Antworten</span>`));
+    expect(await dashboardVersion(env as never)).not.toBe(v1); // reading changes the row, so the open page refreshes
+
+    // Answered after the last check: unread again, now with the time of the last look.
+    const id3 = await ask(a);
+    await env.DB.prepare("UPDATE items SET answered_at = ?2 WHERE id IN (?1, ?3)").bind(id, Date.now() - 4 * 3_600_000, id2).run();
+    await env.DB.prepare("UPDATE connection_pickups SET last_check_at = ?2 WHERE connection_id = ?1").bind(`static-${a.label}`, Date.now() - 3 * 3_600_000).run();
+    const v2 = await dashboardVersion(env as never);
+    await postBulk({ [`text-${id3}`]: "doch" });
+    expect(await dashboardVersion(env as never)).not.toBe(v2); // an answer arrives
+    head = headerOf(await page(a));
+    expect(head).toContain(`<span class="unread">1 Antwort noch nicht gelesen</span> &middot; sah zuletzt vor 3 Std. nach</span>`);
+  });
+
+  it("renders the same wording on the connections page", async () => {
+    const a = await agent();
+    const id = await ask(a);
+    await postBulk({ [`text-${id}`]: "ja" });
+    const html = await (await call("/inbox/connections", { headers: await ownerHeaders() }, a.env)).text();
+    expect(html).toContain("1 Antwort noch nicht gelesen");
+  });
+});
+
+describe("all tab panels in one page", () => {
+  it("renders every panel with ARIA tab semantics; only the active one is visible", async () => {
+    const a = await agent();
+    await ask(a, { options: ["A", "B"], recommendation: "B" });
+    const parked = await ask(a);
+    await postBulk({ [`later-${parked}`]: "1" });
+    for (const active of ["offen", "spaeter", "laeuft", "verlauf"]) {
+      const { html } = await inboxPage(undefined, active);
+      expect(html).toContain('<div class="tabs" role="tablist" aria-label="Bereiche">');
+      for (const key of ["offen", "spaeter", "laeuft", "verlauf"]) {
+        const on = key === active;
+        expect(html, key).toMatch(new RegExp(`<a href="/inbox\\?tab=${key}" role="tab" id="tab-${key}" aria-controls="panel-${key}" aria-selected="${on}" data-tab="${key}">`));
+        expect(html, key).toMatch(new RegExp(`<section role="tabpanel" id="panel-${key}" aria-labelledby="tab-${key}" data-tab="${key}"${on ? "" : " hidden"}>`));
+      }
+      expect(html.match(/role="tabpanel"[^>]*? hidden>/g)).toHaveLength(3);
+      expect(html).toContain(`<a href="/inbox?tab=${active}" data-pf-refresh>Aktualisieren</a>`);
+    }
+  });
+
+  it("has no duplicate element ids and one panel-scoped form per question tab", async () => {
+    const a = await agent();
+    const open = await ask(a, { options: ["A", "B"], recommendation: "B" });
+    const parked = await ask(a, { options: ["C", "D"], recommendation: "D" });
+    await postBulk({ [`later-${parked}`]: "1" });
+    const { html } = await inboxPage();
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]!);
+    expect(ids.length).toBeGreaterThan(8);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+    expect(panelOf(html, "offen")).toContain(`id="item-${open}"`);
+    expect(panelOf(html, "spaeter")).toContain(`id="item-${parked}"`);
+    expect(panelOf(html, "offen")).not.toContain(`id="item-${parked}"`);
+    expect(html.match(/<form method="post" action="\/inbox\/answers">/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(panelOf(html, "offen")).toContain('<input type="hidden" name="tab" value="offen">');
+    expect(panelOf(html, "spaeter")).toContain('<input type="hidden" name="tab" value="spaeter">');
+    expect(html.match(/id="push-controls"/g) ?? []).toHaveLength(0 + (html.includes('id="push-controls"') ? 1 : 0));
+    expect(html.match(/<script src="\/inbox\/bulk\.js"/g)).toHaveLength(1);
+  });
+
+  it("keeps the empty-state text of each panel", async () => {
+    await env.DB.prepare("DELETE FROM items").run();
+    await env.DB.prepare("DELETE FROM jobs").run();
+    const { html } = await inboxPage();
+    expect(panelOf(html, "offen")).toContain("Gerade wartet keine Frage auf dich.");
+    expect(panelOf(html, "spaeter")).toContain("Nichts auf Später.");
+    expect(panelOf(html, "laeuft")).toContain("Gerade meldet kein Agent laufende Arbeit.");
+    expect(panelOf(html, "verlauf")).toContain("Noch nichts beantwortet.");
+    expect(html).not.toContain("bulk.js");
+  });
+
+  it("limits the question forms per panel", async () => {
+    await env.DB.prepare("DELETE FROM items").run();
+    const stmt = env.DB.prepare(
+      `INSERT INTO items (id, connection_id, label, question, context, fingerprint, status, created_at, snoozed_at)
+       VALUES (?1, 'lim', 'lim', 'q', 'c', ?2, 'open', 5000, ?3)`,
+    );
+    const n = LIMITS.maxBulkItems + 3;
+    await env.DB.batch([
+      ...Array.from({ length: n }, (_, i) => stmt.bind(crypto.randomUUID(), `fp-o-${i}`, null)),
+      ...Array.from({ length: n }, (_, i) => stmt.bind(crypto.randomUUID(), `fp-s-${i}`, 6000)),
+    ]);
+    const { html } = await inboxPage();
+    for (const key of ["offen", "spaeter"]) {
+      const panel = panelOf(html, key);
+      expect(panel.match(/<article class="item/g)).toHaveLength(LIMITS.maxBulkItems);
+      expect(panel).toContain("Weitere 3 Fragen nach dem Senden.");
+    }
+    await env.DB.prepare("DELETE FROM items WHERE connection_id = 'lim'").run();
   });
 });

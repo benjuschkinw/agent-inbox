@@ -19,6 +19,7 @@ import {
   PER_AGENT_LIMIT,
   listJobs,
   listPickups,
+  listUnreadAnswers,
   setSnoozed,
   weeklyQuestionCounts,
   type AgentCount,
@@ -327,19 +328,36 @@ export function agentRows(
   inbox: Inbox,
   connections: { id: string; label: string; static?: boolean }[],
   pickups: ReadonlyMap<string, number> = new Map(),
+  unread: ReadonlyMap<string, number> = new Map(),
 ): { connectionId: string; label: string; count: number }[] {
   // A full (bounded) breakdown may omit agents that have open questions: then a missing entry
   // does not prove 0 open, so idle rows are only added when the breakdown is complete.
   if (inbox.perAgent.length >= PER_AGENT_LIMIT) return inbox.perAgent;
   const listed = new Set(inbox.perAgent.map((a) => a.connectionId));
   const idle = connections
-    .filter((c) => !listed.has(c.id) && !(c.static === true && !pickups.has(c.id)))
+    .filter((c) => !listed.has(c.id) && !(c.static === true && !pickups.has(c.id) && !unread.has(c.id)))
     .sort((a, b) => a.label.localeCompare(b.label))
     .map((c) => ({ connectionId: c.id, label: c.label, count: 0 }));
   return [...inbox.perAgent, ...idle];
 }
 
-function renderDashboard(m: Messages, inbox: Inbox, connections: { id: string; label: string; static?: boolean }[], pickups: Map<string, number>, now: number): string {
+/** What an agent has done with its answers: unread ones stand out; otherwise when it last looked. Trusted HTML. */
+function pickupText(m: Messages, picked: number | undefined, unread: number, now: number): string {
+  if (unread > 0) {
+    const lead = `<span class="unread">${esc(m.unreadAnswers(unread))}</span>`;
+    return `${lead} &middot; ${esc(picked === undefined ? m.neverCheckedAfterUnread : m.lastCheckedAfterUnread(ago(m, now - picked)))}`;
+  }
+  return esc(picked === undefined ? m.neverChecked : m.lastChecked(ago(m, now - picked)));
+}
+
+function renderDashboard(
+  m: Messages,
+  inbox: Inbox,
+  connections: { id: string; label: string; static?: boolean }[],
+  pickups: Map<string, number>,
+  unread: Map<string, number>,
+  now: number,
+): string {
   const total = inbox.activeTotal;
   const urgent = inbox.urgentTotal;
   const kpi = `<div class="kpi">
@@ -348,11 +366,11 @@ function renderDashboard(m: Messages, inbox: Inbox, connections: { id: string; l
 <div><span class="num">${inbox.snoozedTotal}</span><span class="kpi-l">${esc(m.kpiLater)}</span></div>
 </div>`;
   const zero = total === 0 ? `\n<p class="big">${esc(m.zeroOpen)}</p>` : "";
-  const rows = agentRows(inbox, connections, pickups).map(({ connectionId, label, count }) => {
+  const rows = agentRows(inbox, connections, pickups, unread).map(({ connectionId, label, count }) => {
     const picked = pickups.get(connectionId);
-    return `<li${count === 0 ? ' class="idle"' : ""}><strong>${count}</strong> ${esc(label)}<span class="meta">${picked === undefined ? esc(m.neverPicked) : esc(m.lastPicked(ago(m, now - picked)))}</span></li>`;
+    return `<li${count === 0 ? ' class="idle"' : ""}><strong>${count}</strong> ${esc(label)}<span class="meta">${pickupText(m, picked, unread.get(connectionId) ?? 0, now)}</span></li>`;
   });
-  return `<div class="dash">\n${kpi}${zero}\n${rows.length > 0 ? `<ul class="agents">${rows.join("")}</ul>` : ""}\n</div>`;
+  return `<div class="dash">\n${kpi}${zero}\n${rows.length > 0 ? `<ul class="agents" title="${esc(m.pickupHint)}" aria-describedby="agents-hint">${rows.join("")}</ul>\n<p id="agents-hint" hidden>${esc(m.pickupHint)}</p>` : ""}\n</div>`;
 }
 
 async function renderInbox(request: Request, env: Env, email: string, url: URL): Promise<Response> {
@@ -361,10 +379,11 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
   // Read first: a change between this and the queries below only costs one extra refresh, while the
   // other order could stamp old data with a newer version and never refresh.
   const version = await dashboardVersion(env);
-  const [inbox, jobs, pickups, oauth] = await Promise.all([
+  const [inbox, jobs, pickups, unread, oauth] = await Promise.all([
     listInbox(env.DB),
     listJobs(env.DB, Date.now() - OVERDUE_AFTER_MS),
     listPickups(env.DB),
+    listUnreadAnswers(env.DB),
     listConnections(env.DB),
   ]);
   const connections = [
@@ -376,9 +395,10 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
   const csrf = issueCsrf(request);
   const tab = parseTab(url.searchParams.get("tab"));
   const counts: Record<Tab, number> = { offen: inbox.activeTotal, spaeter: inbox.snoozedTotal, laeuft: jobs.length, verlauf: history.length };
-  const nav = `<nav class="tabs" aria-label="${esc(m.tabsLabel)}">${TAB_KEYS.map(
-    (key) => `<a href="/inbox?tab=${key}"${key === tab ? ' aria-current="page"' : ""}>${esc(tabLabel(m, key))} (${counts[key]})</a>`,
-  ).join("")}</nav>`;
+  const nav = `<div class="tabs" role="tablist" aria-label="${esc(m.tabsLabel)}">${TAB_KEYS.map(
+    (key) =>
+      `<a href="/inbox?tab=${key}" role="tab" id="tab-${key}" aria-controls="panel-${key}" aria-selected="${key === tab}" data-tab="${key}">${esc(tabLabel(m, key))} (${counts[key]})</a>`,
+  ).join("")}</div>`;
 
   const vapid = parseVapid(env);
   const pushBox = vapid
@@ -391,50 +411,54 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
   const pushScript = '<script src="/inbox/push.js" defer></script>';
 
   const voice = !!env.AI;
-  let content: string;
   let scripts = "";
-  if (tab === "offen" || tab === "spaeter") {
-    const all = tab === "offen" ? inbox.active : inbox.snoozed;
-    // The form renders at most the number of questions the server accepts in one submit (single source: LIMITS.maxBulkItems).
-    // A tapped notification passes ?focus=<id>: that question is shown first even when it would fall beyond the limit.
-    const focusId = url.searchParams.get("focus");
-    const focus = tab === "offen" && isItemId(focusId) ? (await getItemsForHuman(env.DB, [focusId])).get(focusId) : undefined;
-    const focused = focus && focus.status === "open" && focus.snoozedAt === null ? focus : undefined;
-    const items = (focused ? [focused, ...all.filter((item) => item.id !== focused.id)] : all).slice(0, LIMITS.maxBulkItems);
-    const hidden = counts[tab] - items.length;
-    if (items.length === 0) {
-      content = `<p class="empty">${esc(tab === "offen" ? m.zeroOpen : m.emptyLater)}</p>`;
-    } else {
-      const hasSuggestion = items.some((item) => item.recommendation !== null && (item.options ?? []).includes(item.recommendation));
-      // The shortcut hint belongs to the question list only: other tabs have no questions to navigate.
-      content = `<p class="kb-hint" aria-hidden="true">${m.kbHintHtml}</p>
+  // A tapped notification passes ?focus=<id>: that question is shown first on Offen even when it would fall beyond the limit.
+  const focusId = url.searchParams.get("focus");
+  const focus = isItemId(focusId) ? (await getItemsForHuman(env.DB, [focusId])).get(focusId) : undefined;
+  const focused = focus && focus.status === "open" && focus.snoozedAt === null ? focus : undefined;
+  const renderQuestions = (key: "offen" | "spaeter"): string => {
+    const all = key === "offen" ? inbox.active : inbox.snoozed;
+    // Each form renders at most the number of questions the server accepts in one submit (single source: LIMITS.maxBulkItems).
+    const items = (key === "offen" && focused ? [focused, ...all.filter((item) => item.id !== focused.id)] : all).slice(0, LIMITS.maxBulkItems);
+    const hidden = counts[key] - items.length;
+    if (items.length === 0) return `<p class="empty">${esc(key === "offen" ? m.zeroOpen : m.emptyLater)}</p>`;
+    const hasSuggestion = items.some((item) => item.recommendation !== null && (item.options ?? []).includes(item.recommendation));
+    // The shortcut hint belongs to a question list only: the other panels have no questions to navigate.
+    return `<p class="kb-hint" aria-hidden="true">${m.kbHintHtml}</p>
 <form method="post" action="/inbox/answers">
 <input type="hidden" name="csrf" value="${esc(csrf.token)}">
-<input type="hidden" name="tab" value="${tab}">
-${items.map((item) => renderOpenItem(m, item, csrf.token, voice, now, tab === "spaeter")).join("\n")}
+<input type="hidden" name="tab" value="${key}">
+${items.map((item) => renderOpenItem(m, item, csrf.token, voice, now, key === "spaeter")).join("\n")}
 ${hidden > 0 ? `<p class="notice">${esc(m.moreAfterSend(hidden))}</p>` : ""}
 <div class="sendbar">
-<button type="submit">${esc(m.sendAnswers)}</button>${hasSuggestion ? `\n<button type="button" id="take-suggestions" class="secondary" hidden>${esc(m.takeSuggestions)}</button>` : ""}
+<button type="submit">${esc(m.sendAnswers)}</button>${hasSuggestion ? `\n<button type="button" class="secondary take-suggestions" hidden>${esc(m.takeSuggestions)}</button>` : ""}
 </div>
 </form>`;
-      scripts += '\n<script src="/inbox/bulk.js" defer></script>';
-      if (voice) scripts += '\n<script src="/inbox/voice.js" defer></script>';
-    }
-  } else if (tab === "laeuft") {
-    content = renderJobs(m, jobs, now);
-  } else {
-    content = history.length === 0 ? `<p class="empty">${esc(m.emptyHistory)}</p>` : history.map((item) => renderHistoryItem(m, item)).join("\n");
+  };
+  const contents: Record<Tab, string> = {
+    offen: renderQuestions("offen"),
+    spaeter: renderQuestions("spaeter"),
+    laeuft: renderJobs(m, jobs, now),
+    verlauf: history.length === 0 ? `<p class="empty">${esc(m.emptyHistory)}</p>` : history.map((item) => renderHistoryItem(m, item)).join("\n"),
+  };
+  // All four panels are in the page: push.js switches them without a request; without JS the links still navigate.
+  const panels = TAB_KEYS.map(
+    (key) => `<section role="tabpanel" id="panel-${key}" aria-labelledby="tab-${key}" data-tab="${key}"${key === tab ? "" : " hidden"}>\n${contents[key]}\n</section>`,
+  ).join("\n");
+  if (contents.offen.includes("<form") || contents.spaeter.includes("<form")) {
+    scripts += '\n<script src="/inbox/bulk.js" defer></script>';
+    if (voice) scripts += '\n<script src="/inbox/voice.js" defer></script>';
   }
 
   const body = `<h1>${esc(m.appName)}</h1>
-${renderDashboard(m, inbox, connections, pickups, now)}
+${renderDashboard(m, inbox, connections, pickups, unread, now)}
 ${nav}
 ${renderFlash(m, url.searchParams)}
-${content}
+${panels}
 <footer>
 ${pushBox}
 ${pushScript}
-<p class="meta">${esc(m.signedInAs)} ${esc(email)} · <a href="/inbox?tab=${tab}">${esc(m.refresh)}</a> · <a href="/inbox/connections">${esc(m.connections)}</a></p>
+<p class="meta">${esc(m.signedInAs)} ${esc(email)} · <a href="/inbox?tab=${tab}" data-pf-refresh>${esc(m.refresh)}</a> · <a href="/inbox/connections">${esc(m.connections)}</a></p>
 </footer>${scripts}`;
   return htmlResponse(lang, m.appName, body, { extraHeaders: csrfCookieHeaders(csrf.setCookie), pwa: true, head: `${pwaHead(m, lang)}<meta name="pf-version" content="${esc(version)}">\n` });
 }
@@ -546,13 +570,12 @@ function sparkline(m: Messages, series: number[]): string {
 async function renderConnections(request: Request, env: Env, url: URL): Promise<Response> {
   const lang = langOf(env);
   const m = messagesFor(lang);
-  const [oauth, pickups, weekly] = await Promise.all([listConnections(env.DB), listPickups(env.DB), weeklyQuestionCounts(env.DB)]);
+  const [oauth, pickups, unread, weekly] = await Promise.all([listConnections(env.DB), listPickups(env.DB), listUnreadAnswers(env.DB), weeklyQuestionCounts(env.DB)]);
   const statics = [...staticLabels(env.STATIC_TOKEN_HASHES)].sort();
   const csrf = issueCsrf(request);
   const now = Date.now();
   const last = (id: string): string => {
-    const picked = pickups.get(id);
-    return picked === undefined ? esc(m.neverPicked) : esc(m.lastPicked(ago(m, now - picked)));
+    return pickupText(m, pickups.get(id), unread.get(id) ?? 0, now);
   };
   const head = (label: string, sub: string, id: string): string => {
     const series = weekly.get(id) ?? new Array<number>(8).fill(0);

@@ -321,6 +321,21 @@ export async function purgeStalePickups(db: D1Database, now = Date.now()): Promi
   return result.meta.changes;
 }
 
+/**
+ * Answers a connection has not read yet: status 'answered' and given after its last check_answers call
+ * (or the connection never checked). One grouped query for all connections.
+ */
+export async function listUnreadAnswers(db: D1Database): Promise<Map<string, number>> {
+  const rows = await db
+    .prepare(
+      `SELECT i.connection_id, COUNT(*) AS n FROM items i LEFT JOIN connection_pickups p ON p.connection_id = i.connection_id
+       WHERE i.status = 'answered' AND (p.last_check_at IS NULL OR i.answered_at > p.last_check_at)
+       GROUP BY i.connection_id LIMIT 500`,
+    )
+    .all<{ connection_id: string; n: number }>();
+  return new Map(rows.results.map((r) => [r.connection_id, r.n]));
+}
+
 export async function listPickups(db: D1Database): Promise<Map<string, number>> {
   const rows = await db
     .prepare(`SELECT connection_id, last_check_at FROM connection_pickups LIMIT 500`)

@@ -376,3 +376,10 @@ export async function connectOAuth(
   const body = (await tokenResponse.json()) as { access_token: string; refresh_token: string };
   return { token: body.access_token, refresh: body.refresh_token, clientId };
 }
+
+/** The inner HTML of one tab panel of the inbox page (all four panels are always rendered; panels do not nest). */
+export function panelOf(html: string, key: string): string {
+  const match = new RegExp(`<section role="tabpanel" id="panel-${key}"[^>]*>([\\s\\S]*?)\\n</section>`).exec(html);
+  if (!match) throw new Error(`no panel ${key}`);
+  return match[1]!;
+}
