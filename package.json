@@ -6,6 +6,7 @@
   "scripts": {
     "setup": "node scripts/setup.mjs",
     "dev": "wrangler dev",
+    "demo": "node scripts/build-demo.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run && node --test scripts/*.test.mjs",
     "deploy:dry": "wrangler deploy --dry-run --outdir .wrangler/dry",

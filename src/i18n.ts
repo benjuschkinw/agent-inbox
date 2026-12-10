@@ -174,6 +174,12 @@ export interface Messages {
   signedInAs: string;
   refresh: string;
   connections: string;
+  /**
+   * Only the static GitHub Pages demo renders these two (src/demo.ts); no deployment does.
+   * Trusted markup: the banner emphasises the word "Demo".
+   */
+  demoBannerHtml: string;
+  demoDeployOwn: string;
 
   // bulk submit
   flashAnswered(n: number): string;
@@ -369,6 +375,8 @@ const de = {
   signedInAs: "Angemeldet als",
   refresh: "Aktualisieren",
   connections: "Verbindungen",
+  demoBannerHtml: "<strong>Demo</strong> — hier wird nichts gesendet. In deinem eigenen Postfach holt der Agent diese Antwort ab.",
+  demoDeployOwn: "Eigenes Postfach einrichten",
 
   flashAnswered: (n) => `${dePlural(n, "Antwort", "Antworten")} gesendet.`,
   flashSnoozed: (n) => `${dePlural(n, "Frage", "Fragen")} auf Später gelegt.`,
@@ -586,6 +594,8 @@ const en: Messages = {
   signedInAs: "Signed in as",
   refresh: "Refresh",
   connections: "Connections",
+  demoBannerHtml: "<strong>Demo</strong> — nothing is sent. In your own inbox the agent picks up this answer.",
+  demoDeployOwn: "Deploy your own",
 
   flashAnswered: (n) => `${enPlural(n, "answer", "answers")} sent.`,
   flashSnoozed: (n) => `${enPlural(n, "question", "questions")} moved to Later.`,

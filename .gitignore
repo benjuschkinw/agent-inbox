@@ -5,3 +5,4 @@ SESSION.md
 *.log
 # Your deployment config (account, resource ids). Created by `npm run setup` from wrangler.example.jsonc.
 wrangler.jsonc
+demo-dist/
