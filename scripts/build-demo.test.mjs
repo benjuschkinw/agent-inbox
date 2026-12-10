@@ -54,6 +54,12 @@ describe("the demo build", () => {
       for (const [tag] of html.matchAll(/<script[^>]*>/g)) assert.match(tag, /^<script src="[a-z.]+\.js" defer>$/);
       assert.ok(!/<script[^>]*>[^<]/.test(html), `${page} has an inline script`);
       assert.ok(!html.includes("fonts.googleapis"), `${page} loads a remote font`);
+      // No form the browser could submit by itself: nothing may leave the page, with or without JS.
+      assert.ok(!html.includes('method="post"'), `${page} has a form that posts`);
+      for (const [form] of html.matchAll(/<form[^>]*>/g)) {
+        assert.match(form, /method="dialog"/);
+        assert.ok(!form.includes("action="), `${page} has a form with an action: ${form}`);
+      }
     }
   });
 

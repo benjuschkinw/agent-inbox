@@ -25,18 +25,45 @@ before(async () => {
 
 after(() => rmSync(out, { recursive: true, force: true }));
 
-/** A fresh page, as a reload would give: the scripts run in the order the page lists them. */
+/**
+ * A fresh page, as a reload would give: the scripts run in the order the page lists them.
+ * Every way to the network is replaced by a recorder. Throwing alone would not do: a DOM swallows
+ * exceptions thrown inside an event handler, so the attempt is written down and `quiet()` below
+ * checks the list from outside the handler, where a failure cannot be caught.
+ */
 function openDemo({ search = "" } = {}) {
   const window = new Window({ url: `https://example.test/agent-inbox/${search}` });
-  // Anything that could reach the network fails the test instead of being quietly tolerated.
-  for (const name of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource"]) {
-    window[name] = () => {
-      throw new Error(`the demo called ${name}()`);
+  const calls = [];
+  const errors = [];
+  for (const name of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts", "open"]) {
+    window[name] = (...args) => {
+      calls.push(`${name}(${String(args[0]).slice(0, 80)})`);
+      return undefined;
     };
   }
+  window.navigator.sendBeacon = (...args) => {
+    calls.push(`sendBeacon(${String(args[0]).slice(0, 80)})`);
+    return false;
+  };
+  window.addEventListener("error", (event) => errors.push(String(event.message ?? event.type)));
+  window.addEventListener("unhandledrejection", (event) => errors.push(String(event.reason)));
   window.document.write(html);
   for (const script of ["push.js", "bulk.js", "demo.js"]) window.eval(readFileSync(path.join(out, script), "utf8"));
-  return window.document;
+  return { document: window.document, window, calls, errors };
+}
+
+/** Nothing was requested, nothing was loaded from anywhere, and no handler blew up along the way. */
+function quiet(page, what) {
+  assert.deepEqual(page.calls, [], `${what}: the demo tried to reach the network`);
+  assert.deepEqual(page.errors, [], `${what}: a script failed`);
+  // Only the page's own three scripts, and no element that would fetch something on its own.
+  assert.equal(page.document.querySelectorAll("script[src]").length, 3, `${what}: the page gained or lost a script`);
+  assert.equal(page.document.querySelectorAll("img, iframe, object, embed, video, audio, link[rel=stylesheet]").length, 0, `${what}: the page gained a loading element`);
+  // Nothing may post anything either: the forms cannot submit natively (method="dialog", no action).
+  for (const form of page.document.querySelectorAll("form")) {
+    assert.equal(form.getAttribute("method"), "dialog", `${what}: a form can submit itself`);
+    assert.equal(form.getAttribute("action"), null, `${what}: a form names a route`);
+  }
 }
 
 const cards = (document, panel) => [...document.querySelectorAll(`#panel-${panel} article.item`)];
@@ -49,7 +76,8 @@ const flash = (document) => document.getElementById("demo-flash")?.textContent ?
 
 describe("the demo in a DOM", () => {
   it("starts on the open questions and switches tabs without leaving the page", () => {
-    const document = openDemo();
+    const page = openDemo();
+    const { document } = page;
     assert.equal(shown(document), "offen");
     assert.equal(cards(document, "offen").length, 3);
     assert.equal(cards(document, "spaeter").length, 1);
@@ -58,16 +86,20 @@ describe("the demo in a DOM", () => {
     assert.equal(document.defaultView.location.search, "?tab=laeuft"); // the address follows, no navigation
     document.getElementById("tab-verlauf").click();
     assert.equal(shown(document), "verlauf");
+    quiet(page, "switching tabs");
   });
 
   it("opens the tab a link names", () => {
-    assert.equal(shown(openDemo({ search: "?tab=verlauf" })), "verlauf");
-    assert.equal(shown(openDemo({ search: "?tab=laeuft" })), "laeuft");
-    assert.equal(shown(openDemo({ search: "?tab=nonsense" })), "offen");
+    for (const [search, expected] of [["?tab=verlauf", "verlauf"], ["?tab=laeuft", "laeuft"], ["?tab=nonsense", "offen"]]) {
+      const page = openDemo({ search });
+      assert.equal(shown(page.document), expected, search);
+      quiet(page, `opening ${search}`);
+    }
   });
 
   it("moves an answered question into the history, with the option and the typed text", () => {
-    const document = openDemo();
+    const page = openDemo();
+    const { document } = page;
     const before = document.querySelectorAll("#panel-verlauf article.hist").length;
     const card = cards(document, "offen")[0];
     const question = card.querySelector("h3").textContent;
@@ -87,12 +119,13 @@ describe("the demo in a DOM", () => {
     assert.match(tab(document, "verlauf"), /\(6\)$/);
     assert.equal(document.querySelector(".kpi .num").textContent, "2");
     assert.equal(flash(document), "1 answer sent.");
+    quiet(page, "sending an answer");
   });
 
   it("parks a question and brings the same one back, as often as you like", () => {
-    const document = openDemo();
-    const card = cards(document, "offen")[0];
-    const id = idOf(card);
+    const page = openDemo();
+    const { document } = page;
+    const id = idOf(cards(document, "offen")[0]);
     for (let round = 0; round < 2; round++) {
       const open = cards(document, "offen").find((c) => idOf(c) === id);
       assert.ok(open, `round ${round}: the question is not among the open ones`);
@@ -115,13 +148,14 @@ describe("the demo in a DOM", () => {
       assert.match(tab(document, "spaeter"), /\(1\)$/);
     }
     assert.equal(document.querySelectorAll("#panel-verlauf article.hist").length, 5);
+    quiet(page, "parking and bringing back");
   });
 
   it("keeps a moved card usable: its options can be chosen and cleared again", () => {
-    const document = openDemo();
-    const card = cards(document, "offen")[0];
-    const id = idOf(card);
-    card.querySelector(`input[name="later-${id}"]`).click();
+    const page = openDemo();
+    const { document } = page;
+    const id = idOf(cards(document, "offen")[0]);
+    cards(document, "offen")[0].querySelector(`input[name="later-${id}"]`).click();
     submit(formIn(document, "offen"));
 
     const parked = cards(document, "spaeter").find((c) => idOf(c) === id);
@@ -132,12 +166,13 @@ describe("the demo in a DOM", () => {
     assert.ok(clear && !clear.hidden, "the moved card hides its 'clear selection' button");
     clear.click();
     assert.ok(!radio.checked, "'clear selection' does nothing on a moved card");
+    quiet(page, "using a moved card");
   });
 
   it("answers a parked question too, and empties a list cleanly", () => {
-    const document = openDemo();
-    const parked = cards(document, "spaeter")[0];
-    parked.querySelector("textarea").value = "Later is fine.";
+    const page = openDemo();
+    const { document } = page;
+    cards(document, "spaeter")[0].querySelector("textarea").value = "Later is fine.";
     submit(formIn(document, "spaeter"));
     assert.equal(cards(document, "spaeter").length, 0);
     assert.match(tab(document, "spaeter"), /\(0\)$/);
@@ -145,16 +180,18 @@ describe("the demo in a DOM", () => {
     assert.ok(form.querySelector("p.empty"), "the emptied list says nothing is there");
     assert.ok(form.querySelector(".sendbar").hidden, "the emptied list keeps a send button");
     assert.equal(document.querySelector("#panel-verlauf article.hist pre").textContent, "Later is fine.");
+    quiet(page, "answering a parked question");
   });
 
   it("removes one running entry and counts the groups again, but not the resting ones", () => {
-    const document = openDemo();
+    const page = openDemo();
+    const { document } = page;
     const running = tab(document, "laeuft");
-    const quiet = document.querySelector("#panel-laeuft details.quiet:not(.ruht)");
-    const rows = quiet.querySelectorAll("details.jrow").length;
-    submit(quiet.querySelector('form[data-demo="jobs"]'));
-    assert.equal(quiet.querySelectorAll("details.jrow").length, rows - 1);
-    assert.match(quiet.querySelector("summary").textContent, new RegExp(`\\(${rows - 1}\\)`));
+    const group = document.querySelector("#panel-laeuft details.quiet:not(.ruht)");
+    const rows = group.querySelectorAll("details.jrow").length;
+    submit(group.querySelector('form[data-demo="jobs"]'));
+    assert.equal(group.querySelectorAll("details.jrow").length, rows - 1);
+    assert.match(group.querySelector("summary").textContent, new RegExp(`\\(${rows - 1}\\)`));
     assert.equal(tab(document, "laeuft"), running.replace(/\((\d+)\)$/, (_, n) => `(${Number(n) - 1})`));
     assert.ok(flash(document).length > 0);
 
@@ -164,18 +201,39 @@ describe("the demo in a DOM", () => {
     submit(resting.querySelector('form[data-demo="jobs"]'));
     assert.equal(tab(document, "laeuft"), after);
     assert.ok(!document.querySelector("#panel-laeuft details.ruht"), "the emptied group stays behind");
+    quiet(page, "removing a running entry");
   });
 
   it("forgets everything on reload", () => {
     const first = openDemo();
-    first.querySelector("#panel-offen textarea").value = "half written";
-    submit(formIn(first, "offen"));
-    assert.equal(cards(first, "offen").length, 2);
+    first.document.querySelector("#panel-offen textarea").value = "half written";
+    submit(formIn(first.document, "offen"));
+    assert.equal(cards(first.document, "offen").length, 2);
 
     const second = openDemo();
-    assert.equal(cards(second, "offen").length, 3);
-    assert.equal(second.querySelector("#panel-offen textarea").value, "");
-    assert.equal(flash(second), null);
+    assert.equal(cards(second.document, "offen").length, 3);
+    assert.equal(second.document.querySelector("#panel-offen textarea").value, "");
+    assert.equal(flash(second.document), null);
+    quiet(second, "after a reload");
+  });
+
+  it("cannot send anything even when its own script never runs", () => {
+    // No demo.js at all: a visitor with JavaScript off, or a file that failed to load.
+    const window = new Window({ url: "https://example.test/agent-inbox/" });
+    const calls = [];
+    window.fetch = (...args) => calls.push(String(args[0]));
+    window.document.write(html);
+    const form = window.document.querySelector('form[data-demo="answers"]');
+    form.querySelector("textarea").value = "something private";
+    const event = new window.Event("submit", { bubbles: true, cancelable: true });
+    form.dispatchEvent(event);
+    // Nobody prevents it, and it still goes nowhere: method="dialog" with no <dialog> around it ends
+    // the submission algorithm before a request, and there is no action to send to.
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(form.getAttribute("method"), "dialog");
+    assert.equal(form.getAttribute("action"), null);
+    assert.deepEqual(calls, []);
+    assert.ok(window.document.body.innerHTML.includes("needs JavaScript"), "the page does not say it needs JavaScript");
   });
 
   it("does nothing at all on a page that is not a demo", () => {

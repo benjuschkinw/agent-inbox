@@ -54,8 +54,13 @@ function rewrites(lang: Lang): [string, string][] {
     ['src="/inbox/bulk.js"', 'src="bulk.js"'],
     // Query-only links work under any base path, and push.js switches tabs without navigating anyway.
     ['href="/inbox?tab=', 'href="?tab='],
-    ['action="/inbox/answers"', 'action="#" data-demo="answers"'],
-    ['action="/inbox/jobs/remove"', 'action="#" data-demo="jobs"'],
+    // `method="dialog"` on a form with no ancestor <dialog> ends the HTML form submission algorithm
+    // before any request is made, so a browser with JavaScript off - or one where demo.js failed to
+    // load - cannot put a typed answer on the wire. The submit event still fires first, so the
+    // demo's own interception is unaffected. The route is gone with the action; demo.js finds the
+    // two forms by their marker.
+    ['method="post" action="/inbox/answers"', 'method="dialog" data-demo="answers"'],
+    ['method="post" action="/inbox/jobs/remove"', 'method="dialog" data-demo="jobs"'],
   ];
 }
 
@@ -71,6 +76,11 @@ function relativize(html: string, lang: Lang): string {
   // A static page on GitHub Pages must not reach any third party: no remote script, style or font.
   for (const forbidden of ['<script src="http', '<link rel="stylesheet', "@import", "@font-face", "url(http"]) {
     if (out.includes(forbidden)) throw new Error(`demo page pulls something external: ${forbidden}`);
+  }
+  // Every form must be one the browser cannot submit on its own, or a new form in the renderer would
+  // quietly put a typed answer on the wire for a visitor whose JavaScript is off.
+  for (const [form] of out.matchAll(/<form[^>]*>/g)) {
+    if (!form.includes('method="dialog"') || form.includes("action=")) throw new Error(`demo page keeps a form that can submit itself: ${form}`);
   }
   return out;
 }
