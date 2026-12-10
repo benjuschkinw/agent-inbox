@@ -5,7 +5,7 @@ import { Backdrop, Glow, Landing, Line, Logo, Phone, Tap, Terminal, ease, rise, 
 
 // Real inbox UI, rendered at 2x from the Worker (see launch/README.md). Image px are 780 wide.
 const IMG_W = 780;
-// The page opens at the top (agent rows, the claude-code card) and moves to the codex card, as the notification tap does.
+// After the unlock the inbox shows the top of its list (agent rows, the claude-code card); you scroll down to codex.
 const SCROLL = { chatgpt: 1212, codex: 2498, options: 3420 } as const;
 const SCROLL_TO = SCROLL.options;
 const TAP_OPTION = { x: 390, y: 4290 };
@@ -131,6 +131,7 @@ const LockScreen: React.FC<{ w: number }> = ({ w }) => {
         );
       })}
       <Landing x={45 * u} y={283 * u} at={T.push + 20} size={44 * u} />
+      <div style={{ position: "absolute", left: "50%", bottom: 8 * u, width: 134 * u, height: 5 * u, marginLeft: -67 * u, borderRadius: 3 * u, background: "rgba(255,255,255,.85)" }} />
     </AbsoluteFill>
   );
 };
@@ -199,20 +200,30 @@ const Caption: React.FC<{ size: number; width: number; inline?: boolean; style: 
 const Screen: React.FC<{ w: number }> = ({ w }) => {
   const f = useCurrentFrame();
   const k = w / IMG_W;
-  const open = ease(f, T.tapPush + 6, T.tapPush + 36);
+  // An ordinary unlock (swipe up) brings back the open inbox at the top of its list; a notification tap would jump
+  // straight to one question (src/pwa.ts), so the film does not tap one.
+  const unlock = interpolate(f, [T.tapPush - 4, T.tapPush + 22], [0, 1], { ...CLAMP, easing: Easing.inOut(Easing.cubic) });
+  const swipe = interpolate(f, [T.tapPush - 14, T.tapPush + 16], [0, 1], { ...CLAMP, easing: Easing.out(Easing.cubic) });
+  const swipeO = Math.min(ease(f, T.tapPush - 14, T.tapPush - 8), ease(f, T.tapPush + 10, T.tapPush + 20, [1, 0]));
   const scroll = interpolate(f, [T.list, T.list + 20, T.list + 30, T.codex - 10, T.codex, T.scroll[1]], [0, SCROLL.chatgpt, SCROLL.chatgpt, SCROLL.codex, SCROLL.codex, SCROLL.options], { ...CLAMP, easing: Easing.inOut(Easing.cubic) });
   const tapped = f >= T.tapOption + 4;
   const sent = ease(f, T.tapSend + 8, T.tapSend + 22);
   const ty = (yImg: number) => (yImg - SCROLL_TO) * k;
   return (
     <AbsoluteFill>
-      <LockScreen w={w} />
-      <AbsoluteFill style={{ opacity: open, transform: `scale(${0.94 + 0.06 * open})`, background: "#000" }}>
+      <AbsoluteFill style={{ background: "#000" }}>
         <Img src={staticFile(tapped ? "ui/question-tapped.png" : "ui/question.png")} style={{ position: "absolute", width: w, top: -scroll * k }} />
         <Img src={staticFile("ui/sent.png")} style={{ position: "absolute", width: w, top: 0, opacity: sent }} />
         <Img src={staticFile("ui/sendbar.png")} style={{ position: "absolute", width: w, top: (SCREEN_H - SENDBAR_H) * k }} />
       </AbsoluteFill>
-      <Tap x={w * 0.5} y={(284 / 390) * w} at={T.tapPush} size={w * 0.18} />
+      {unlock < 1 && (
+        <AbsoluteFill style={{ transform: `translateY(${-unlock * SCREEN_H * k}px)` }}>
+          <LockScreen w={w} />
+        </AbsoluteFill>
+      )}
+      {swipeO > 0 && (
+        <div style={{ position: "absolute", left: w * 0.43, top: (SCREEN_H * (1 - 0.4 * swipe) - 0.07 * IMG_W) * k, width: w * 0.14, height: w * 0.14, borderRadius: "50%", background: "rgba(255,255,255,.35)", boxShadow: "0 0 0 2px rgba(255,255,255,.5)", opacity: swipeO }} />
+      )}
       <Tap x={TAP_OPTION.x * k} y={ty(TAP_OPTION.y)} at={T.tapOption} size={w * 0.18} />
       <Tap x={390 * k} y={(SCREEN_H - SENDBAR_H / 2) * k} at={T.tapSend} size={w * 0.18} />
       <Landing x={390 * k} y={823 * k} at={T.received} size={w * 0.16} />
