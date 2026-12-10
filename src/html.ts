@@ -43,8 +43,8 @@ export function securityHeaders(nonce: string | null, options: PageOptions = { r
 }
 
 const STYLE = `
-:root{color-scheme:light dark;--bg:#f7f7f7;--card:#fff;--fg:#171717;--muted:#666;--line:rgba(0,0,0,.08);--fill:rgba(0,0,0,.05);--group:#fff;--accent:#2f49c4;--accent-fill:#3e5bd8;--accent-soft:rgba(62,91,216,.10);--accent-soft2:rgba(62,91,216,.14);--ring:rgba(62,91,216,.3);--red:#e5484d;--red-fg:#b42318;--red-soft:rgba(229,72,77,.12);--green:#1a7f45;--green-fg:#1a7f45;--green-soft:rgba(26,127,69,.10);--orange:#e5640b;--orange-fg:#9a4508;--orange-soft:rgba(229,100,11,.12);--danger:#c2410c;--shadow:0 1px 2px rgba(0,0,0,.04);--bar:rgba(247,247,247,.8);--seg:#fff;--pad:20px;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--display:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace}
-@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#111;--fg:#f5f5f5;--muted:#a3a3a3;--line:rgba(255,255,255,.09);--fill:rgba(255,255,255,.08);--group:#161616;--accent:#9fb0ff;--accent-fill:#4c66e0;--accent-soft:rgba(159,176,255,.12);--accent-soft2:rgba(159,176,255,.18);--ring:rgba(159,176,255,.4);--red:#ff6369;--red-fg:#ff8a83;--red-soft:rgba(255,99,105,.16);--green:#3ecf7a;--green-fg:#4ade80;--green-soft:rgba(62,207,122,.14);--orange:#ff8a3d;--orange-fg:#ffa366;--orange-soft:rgba(255,138,61,.16);--danger:#ff8a5c;--shadow:none;--bar:rgba(0,0,0,.78);--seg:#262626}}
+:root{color-scheme:light dark;--bg:#f5f3ee;--card:#fff;--fg:#161512;--muted:#6b675f;--line:rgba(22,21,18,.09);--fill:rgba(22,21,18,.05);--group:#fff;--accent:#161512;--accent-fill:#161512;--on-accent:#f5f3ee;--accent-soft:rgba(22,21,18,.05);--accent-soft2:rgba(22,21,18,.08);--ring:rgba(255,159,10,.45);--signal:#ff9f0a;--on-signal:#161512;--red:#e5484d;--red-fg:#b42318;--red-soft:rgba(229,72,77,.12);--green:#1a7f45;--green-fg:#1a7f45;--green-soft:rgba(26,127,69,.10);--orange:#ff9f0a;--orange-fg:#8a4b00;--orange-soft:rgba(255,159,10,.16);--danger:#c2410c;--shadow:0 1px 2px rgba(0,0,0,.04);--bar:rgba(245,243,238,.8);--seg:#fff;--pad:20px;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--display:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0d0d0c;--card:#161614;--fg:#f2efe8;--muted:#a39e94;--line:rgba(242,239,232,.09);--fill:rgba(242,239,232,.08);--group:#1a1a18;--accent:#f2efe8;--accent-fill:#f2efe8;--on-accent:#0d0d0c;--accent-soft:rgba(242,239,232,.07);--accent-soft2:rgba(242,239,232,.11);--ring:rgba(255,159,10,.5);--red:#ff6369;--red-fg:#ff8a83;--red-soft:rgba(255,99,105,.16);--green:#3ecf7a;--green-fg:#4ade80;--green-soft:rgba(62,207,122,.14);--orange:#ff9f0a;--orange-fg:#ffb340;--orange-soft:rgba(255,159,10,.16);--danger:#ff8a5c;--shadow:none;--bar:rgba(13,13,12,.8);--seg:#262624}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
@@ -60,7 +60,7 @@ a{color:var(--accent);text-underline-offset:2px}
 .meta{color:var(--muted);font-size:.8125rem;line-height:1.4;margin:4px 0}
 .meta strong{color:var(--fg);font-weight:600}
 .meta .mono{font-size:.75rem}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent-fill);margin-right:8px;vertical-align:.05em;flex:none}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--signal);margin-right:8px;vertical-align:.05em;flex:none}
 .dot-urgent,.urgent .dot{background:var(--orange)}
 article{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:16px;margin:12px 0}
 article.item.kb-focus{outline:2px solid var(--accent);outline-offset:2px}
@@ -86,7 +86,7 @@ article.item>label:has(input[type=checkbox]){display:flex;align-items:center;gap
 textarea,input[type=text],select{display:block;width:100%;font:inherit;font-size:1rem;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--fill);color:var(--fg);min-height:44px}
 textarea{min-height:96px;resize:vertical}
 textarea:focus-visible,input[type=text]:focus-visible,select:focus-visible{outline:2px solid transparent;border-color:var(--accent);box-shadow:0 0 0 4px var(--ring)}
-button{font:inherit;font-weight:600;min-height:44px;padding:0 18px;margin:8px 8px 0 0;border-radius:12px;border:0;background:var(--accent-fill);color:#fff;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 18px;margin:8px 8px 0 0;border-radius:12px;border:0;background:var(--accent-fill);color:var(--on-accent);cursor:pointer;-webkit-tap-highlight-color:transparent}
 button.secondary{background:var(--accent-soft2);color:var(--accent)}
 button.danger{background:transparent;border:1px solid var(--line);color:var(--danger)}
 button:active{background-image:linear-gradient(rgba(0,0,0,.1),rgba(0,0,0,.1))}
@@ -94,7 +94,7 @@ button:disabled{opacity:.5;cursor:default}
 .clear-choice,.voice button{padding:0 12px;margin:4px 0 0;font-size:.9375rem;font-weight:500}
 .voice{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:4px 0}
 .voice .meta{margin:0}
-.rec{display:inline-block;background:var(--accent-fill);color:#fff;border-radius:999px;padding:0 8px;font-size:.75rem;font-weight:600;line-height:1.6;white-space:nowrap}
+.rec{display:inline-block;background:var(--signal);color:var(--on-signal);border-radius:999px;padding:0 8px;font-size:.75rem;font-weight:600;line-height:1.6;white-space:nowrap}
 .notice,.warn{padding:12px 14px;border-radius:12px;margin:12px 0;font-size:.9375rem}
 .notice{background:var(--green-soft);color:var(--green-fg)}
 .warn{background:var(--orange-soft);color:var(--orange-fg)}
@@ -172,8 +172,8 @@ export function layout(lang: Lang, title: string, body: string, nonce: string, h
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f3ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0d0c" media="(prefers-color-scheme: dark)">
 <meta name="robots" content="noindex, nofollow">
 ${head}<title>${esc(title)}</title>
 <style nonce="${nonce}">${STYLE}</style>
