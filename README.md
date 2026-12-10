@@ -8,7 +8,7 @@ the agent picks up your answer and carries on.
 
 https://github.com/user-attachments/assets/8d8d4a9a-868c-412c-8597-8ef15ccc9908
 
-<p align="center"><sub>The 35-second launch video: Claude Code, Codex and ChatGPT agents wait on decisions overnight, their questions land in one inbox, a push arrives on the phone, the recommended option is tapped and sent, and the agent carries on. Download: <a href="launch/out/launch-16x9.mp4">16:9</a> · <a href="launch/out/launch-9x16.mp4">9:16</a>. Phone screens are the real UI with demo data.</sub></p>
+<p align="center"><sub>The 35-second launch video: Claude Code, Codex and ChatGPT agents wait on decisions overnight, their questions land in one inbox, a push arrives on the phone, codex's question with a 09:00 deadline is answered with one tap on the recommended option, and the agent carries on. Then: what needs you and what runs without you, voice answers, J/K. Download: <a href="launch/out/launch-16x9.mp4">16:9</a> · <a href="launch/out/launch-9x16.mp4">9:16</a>. Phone screens are the real UI with demo data; <a href="https://benjuschkinw.github.io/agent-inbox/">try the demo</a> yourself.</sub></p>
 
 **Works with** Claude Code · Codex · ChatGPT (including scheduled tasks and Dots) · any MCP client that supports remote
 servers with OAuth, or a static token.
@@ -47,12 +47,14 @@ It is not a chat bridge or a desktop notifier. Agents send structured decisions 
 you answer them in a real inbox with push notifications and bulk answers, and each answer is available only to the
 connection that asked. It is built for people who run several agents at once.
 
-<p align="center"><img src="docs/hero.png" width="760" alt="agent-inbox on desktop (light mode) and on a phone (dark mode): three open questions from claude-code, codex and chatgpt, a KPI strip and an urgent question card"></p>
+<p align="center"><img src="docs/hero.png" width="760" alt="agent-inbox on desktop (light mode) and on a phone (dark mode): the desktop shows three open questions, the agents with when each last checked for answers, and an urgent question from claude-code; the phone shows a codex question with a Due chip and the line 'Without an answer: I ship today and list the Safari issue as known'"></p>
 <p align="center"><sub>Demo data. The app follows your system's light or dark mode.</sub></p>
 
-| Answering a question | Seeing what agents run |
+| Answering a question | Questions with a deadline |
 | --- | --- |
-| <img src="docs/inbox.png" width="400" alt="A question card: urgent label, context, why the agent asks, a recommendation with its reason, option cards with one marked Recommended"> | <img src="docs/running.png" width="400" alt="The Running tab: jobs grouped by agent with states failed, waiting, running and succeeded, schedules and next runs"> |
+| <img src="docs/inbox.png" width="400" alt="A question card: urgent label, what happened, why the agent asks, a recommendation with its reason, option cards with one marked Recommended"> | <img src="docs/deadline.png" width="400" alt="A codex question with a Due chip and the line 'Without an answer: I ship today and list the Safari issue as known', above its context and two options"> |
+| **Seeing what agents run** | **What happened to your answers** |
+| <img src="docs/running.png" width="400" alt="The Running tab: 'Needs you' with a waiting job that asks to approve a pull request and a failed nightly audit, then 'Runs without you' with a running and a succeeded job, and 'Resting' folded"> | <img src="docs/history.png" width="400" alt="The History tab: an answer waiting to be picked up, one picked up with its result pending, an expired question with the agent's fallback, a done question with what the agent did, and a withdrawn one"> |
 
 The web app is in English by default; set the Worker var `UI_LANG = "de"` (see `wrangler.example.jsonc`) for German labels, push texts and voice transcription. One language per deployment, no per-request negotiation. UI labels are quoted in English below; the German texts are in `src/i18n.ts`. Everything agents receive (MCP tool results, errors, instructions) is always English; the code and docs are English too.
 

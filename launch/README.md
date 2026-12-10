@@ -64,18 +64,26 @@ and light terminal panels before it could ship in that direction.
 - `apple-touch-icon.png` (180 px, opaque, full bleed: iOS applies its own mask), `icon-192.png` and `icon-512.png`
   (manifest `any`: rounded tile, transparent corners), `icon-maskable-512.png` (manifest `maskable`: full bleed, mark
   inside the 80 % safe circle), `favicon.svg`, `favicon-32.png`, `favicon-48.png`, `favicon.ico`
-- `explore/brand-exploration.png`: the brand comparison sheet (`node render.mjs explore`)
+- `explore/`: the brand comparison sheet and per-brand assets (`node render.mjs explore`); working material, not committed
 
 `node render.mjs stills` also writes `../src/brand-icons.ts`: the app icons and the brand colours the Worker serves
 (`/app/*.png`, `/app/favicon.svg`, `/favicon.ico`, manifest `theme_color`). Commit it together with the outputs.
 
 ## The UI screenshots are real
 
-`public/ui/*.png` are the Worker's own HTML, not redrawn: a throwaway Vitest test in the main project seeds fictive demo
-data (one `ask` from `codex`, a few `report_status` jobs), writes `/inbox`, `/inbox?tab=laeuft` and the page after
-answering to HTML with `toMatchFileSnapshot`, and headless Chrome captures them at 2x in dark mode inside a 390 px wide
-iframe. The only edits: the selected-option state adds the `checked` attribute to the first radio button, and the footer
-of `sent.png` ("Notifications are not set up on the server", true only in the test environment) is masked.
+`public/ui/*.png` are the real renderer's HTML, not redrawn, captured by headless Chrome at 2x in dark mode, 390 px wide.
+Two sources, both with a fixed clock so ages and the deadline read the same on every capture:
+
+- The `ask` flow (`question.png`, `question-tapped.png`, `sent.png`, `sendbar.png`): a throwaway Vitest test in the main
+  project sends three questions through the real `ask` tool (codex's with `deadline` and `if_no_answer`, so the card
+  carries the "Due" chip and the "Without an answer" line), answers codex's through the real form, and writes `/inbox`
+  and the page after answering to HTML with `toMatchFileSnapshot`.
+- The feature shots (`running.png`, `jk*.png`, `voice-*.png`): the static demo (`npm run demo`, data in
+  `src/demo-fixtures.ts`) with its two "Demo" notes removed.
+
+The only edits: `question-tapped.png` checks the first radio button, `jk*.png` put the keyboard focus class on one card,
+`voice-*.png` show the Speak button (it needs a deployment with Workers AI) and type the transcript into the field, and
+`running.png` opens the "Runs without you" group. `sendbar.png` is the sticky bar cut from the bottom of the viewport.
 
 ## Licences
 

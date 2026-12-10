@@ -6,9 +6,9 @@ import { Backdrop, Glow, Landing, Line, Logo, Phone, Tap, Terminal, ease, rise, 
 // Real inbox UI, rendered at 2x from the Worker (see launch/README.md). Image px are 780 wide.
 const IMG_W = 780;
 // After the unlock the inbox shows the top of its list (agent rows, the claude-code card); you scroll down to codex.
-const SCROLL = { chatgpt: 1212, codex: 2498, options: 3420 } as const;
+const SCROLL = { chatgpt: 1212, codex: 2545, options: 3524 } as const;
 const SCROLL_TO = SCROLL.options;
-const TAP_OPTION = { x: 390, y: 4290 };
+const TAP_OPTION = { x: 390, y: 4394 };
 const SENDBAR_H = 130; // the real sticky send bar (ui/sendbar.png), pinned to the bottom of the screen
 const SCREEN_H = 1688; // 844 css px at 2x
 /** Camera focus, in image px from the top of the visible screen: notification → question → options → "sent". */
@@ -47,7 +47,9 @@ const lines = (): Line[] => {
     [<>    <S s="Fix the test first" /><P>,</P></>],
     [<>    <S s="Close the PR" /></>],
     [<>  <P>],</P></>],
-    [<>  <K k="recommendation" /><P>: </P><S s="Merge and mark the test flaky" /></>],
+    [<>  <K k="recommendation" /><P>: </P><S s="Merge and mark the test flaky" /><P>,</P></>],
+    [<>  <K k="deadline" /><P>: </P><S s="2026-12-10T09:00+01:00" /><P>,</P></>],
+    [<>  <K k="if_no_answer" /><P>: </P><S s="I leave the PR open." /></>],
     [<P>{"}"}</P>],
   ];
   return [
@@ -138,10 +140,10 @@ const LockScreen: React.FC<{ w: number }> = ({ w }) => {
 
 /** The one sentence that matters in each beat, large enough to read on a phone. */
 /** The open questions on the phone, in its order; the one on screen is marked. */
-const QUEUE = [
+const QUEUE: { agent: string; q: string; due?: string; until: number }[] = [
   { agent: "claude-code", q: "Apply the migration to production now?", until: T.list + 14 },
   { agent: "chatgpt", q: "Which region should the weekly report compare?", until: T.codex - 6 },
-  { agent: "codex", q: "Merge PR #214 although one flaky test is red?", until: Infinity },
+  { agent: "codex", q: "Merge PR #214 although one flaky test is red?", due: "due 09:00", until: Infinity },
 ];
 
 const Queue: React.FC<{ size: number; inline?: boolean }> = ({ size, inline }) => {
@@ -157,8 +159,12 @@ const Queue: React.FC<{ size: number; inline?: boolean }> = ({ size, inline }) =
             <div style={{ fontFamily: mono, fontSize: size * 0.62, color: lit ? C.orange : C.muted, display: "flex", alignItems: "center", gap: size * 0.3, ...(inline ? { width: size * 5.4, flex: "none", whiteSpace: "nowrap" } : {}) }}>
               <span style={{ width: size * 0.32, height: size * 0.32, borderRadius: "50%", background: C.accent, opacity: lit ? 1 : 0.6 }} />
               {r.agent}
+              {r.due && !inline && <span style={{ color: C.orange }}>· {r.due}</span>}
             </div>
-            <div style={{ fontFamily: sans, fontWeight: 600, fontSize: size, lineHeight: 1.15, letterSpacing: B.headlineTracking, color: C.fg }}>{r.q}</div>
+            <div style={{ fontFamily: sans, fontWeight: 600, fontSize: size, lineHeight: 1.15, letterSpacing: B.headlineTracking, color: C.fg }}>
+              {r.q}
+              {r.due && inline && <span style={{ fontFamily: mono, fontWeight: 400, fontSize: size * 0.62, letterSpacing: 0, color: C.orange, marginLeft: size * 0.4, whiteSpace: "nowrap" }}>{r.due}</span>}
+            </div>
           </div>
         );
       })}
@@ -243,7 +249,7 @@ export const Flow: React.FC = () => {
   const w = vertical ? 540 : 400;
   const frameW = w + Math.round(w * 0.035) * 2;
   const term = vertical
-    ? { left: margin, top: 330, width: 1080 - 2 * margin, font: 19 }
+    ? { left: margin, top: 330, width: 1080 - 2 * margin, font: 17 } // 13 JSON lines must end above the phone (top 760)
     : { left: margin, top: 560, width: 860, font: 18 };
   const phone = vertical ? { left: (1080 - frameW) / 2, top: 760 } : { left: 1320, top: 125 };
   return (

@@ -16,10 +16,10 @@ const Screen: React.FC<{ layers: [string, number][]; y: number; scale: number; h
   </div>
 );
 
-/** Running tab, cropped from the real UI screenshot (jobs only). */
+/** Running tab, cropped from the real UI screenshot: "Needs you" first, then the view pans down to "Runs without you". */
 const Running: React.FC<{ scale: number }> = ({ scale }) => {
   const f = useCurrentFrame();
-  return <Screen layers={[["running", 1]]} y={744 + ease(f, 0, CUT, [0, 20])} scale={scale} />;
+  return <Screen layers={[["running", 1]]} y={820 + ease(f, 24, 104, [0, 260])} scale={scale} />;
 };
 
 /** The real answer field: a live waveform while recording, then the transcript lands in the field. */
@@ -28,9 +28,9 @@ const Voice: React.FC<{ scale: number }> = ({ scale }) => {
   const done = ease(f, 70, 80);
   const bars = 30;
   return (
-    <Screen layers={[["voice-rec", 1], ["voice-done", done]]} y={1250 + ease(f, 0, CUT, [0, 30])} scale={scale}>
-      {/* textarea of the first card: x 74–706, y 1872–2108 in image pixels */}
-      <div style={{ position: "absolute", left: 104 * scale, top: 1890 * scale, width: 572 * scale, height: 200 * scale, display: "flex", gap: 8 * scale, alignItems: "center", opacity: 1 - done }}>
+    <Screen layers={[["voice-rec", 1], ["voice-done", done]]} y={2177 + ease(f, 0, CUT, [0, 30])} scale={scale}>
+      {/* textarea of the first card: x 74–706, y 2799–3035 in image pixels */}
+      <div style={{ position: "absolute", left: 104 * scale, top: 2817 * scale, width: 572 * scale, height: 200 * scale, display: "flex", gap: 8 * scale, alignItems: "center", opacity: 1 - done }}>
         {Array.from({ length: bars }, (_, i) => {
           const amp = 0.2 + 0.8 * Math.abs(Math.sin(i * 0.9 + f / 5) * Math.cos(i * 0.37 - f / 9));
           return <div key={i} style={{ flex: 1, height: `${12 + amp * 80}%`, borderRadius: 6 * scale, background: C.accent }} />;
@@ -63,7 +63,7 @@ const Key: React.FC<{ k: string; down: boolean; s: number }> = ({ k, down, s }) 
 
 /** J / K moves the focus ring through the real inbox list; the view follows it. */
 const PRESSES: [number, string][] = [[24, "J"], [60, "J"], [94, "K"]];
-const TOPS = [688, 2270, 3482]; // card tops in image pixels: the view shows the focused card's ring and title
+const TOPS = [829, 3189, 4642]; // card tops in image pixels: the view shows the focused card's ring and title
 const Keys: React.FC<{ scale: number }> = ({ scale }) => {
   const f = useCurrentFrame();
   let target = 0; // card focused after each press, independent of the current frame
@@ -151,7 +151,7 @@ const Cut: React.FC<{ line: string; dur: number; stack?: boolean; children: Reac
 };
 
 /** Running → voice → J/K: one phone window stays on screen while the real UI changes inside it. */
-const PHONE_CUTS: [string, number][] = [["Running jobs\nat a glance.", 110], ["Answer by voice.", 120], ["J / K to jump\nbetween questions.", 120]];
+const PHONE_CUTS: [string, number][] = [["What needs you,\nwhat runs alone.", 110], ["Answer by voice.", 120], ["J / K to jump\nbetween questions.", 120]];
 const PHONE_END = PHONE_CUTS.reduce((t, [, d]) => t + d, 0);
 const starts = PHONE_CUTS.map((_, i) => PHONE_CUTS.slice(0, i).reduce((t, [, d]) => t + d, 0));
 const XF = 12; // cross-fade frames inside the window
