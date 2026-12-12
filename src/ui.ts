@@ -334,7 +334,8 @@ function jobLink(m: Messages, url: string): string {
   // rel only means something for http(s); a custom scheme hands off to the local app.
   const rel = codex || url.startsWith("claude://") ? "" : ' rel="noopener"';
   const link = `<a class="open" href="${esc(url)}"${rel}>${esc(label)}</a>`;
-  // ChatGPT on iOS/Android takes codex:// but cannot open a given thread yet (openai/codex#48668); say so on touch devices.
+  // ChatGPT on a phone opens the thread only through Codex remote access to the computer, else the overview
+  // (openai/codex#48668); say so on touch devices.
   return codex ? `${link}<p class="open-note">${esc(m.openInCodexPhoneNote)}</p>` : link;
 }
 
