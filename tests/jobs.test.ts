@@ -413,11 +413,11 @@ describe("rendering of the Läuft panel", () => {
       const html = renderJobs(DE, [job({ title: "T", action: "Bitte entscheiden", url })], now, "tok");
       expect(html).toContain(`<a class="open" href="${url}"${https ? ' rel="noopener"' : ""}>${label}</a>`);
       expect(html.includes('rel="noopener"'), url).toBe(https);
-      // Only Codex links carry the phone note (ChatGPT mobile reaches the thread only through Codex remote access).
+      // Only Codex links carry the phone note (ChatGPT mobile reaches the thread through Codex remote access, if at all).
       expect(html.includes('class="open-note"'), url).toBe(url.startsWith("codex://"));
     }
     const codex = renderJobs(DE, [job({ title: "T", action: "Bitte entscheiden", url: `codex://threads/${THREAD}` })], now, "tok");
-    expect(codex).toContain('<p class="open-note">Am Handy springt das nur in den Thread, wenn dein Computer per Codex-Fernsteuerung erreichbar ist; sonst landest du in der Codex-Übersicht.</p>');
+    expect(codex).toContain('<p class="open-note">Am Handy führt das über die Codex-Fernsteuerung deines Computers in den Thread; ist der nicht erreichbar, bleibt es womöglich bei der Codex-Übersicht.</p>');
   });
 
   it("escapes the action and the link, and falls back when no action was given", () => {

@@ -334,10 +334,10 @@ Agents report long-running or recurring work themselves, so you see what runs in
   (a Codex agent's own thread: session id = thread id) or `claude://code/...` / `claude://claude.ai/...`. Everything else
   (`javascript:`, `data:`, `http:`, another host after `claude://`, non-ASCII, `"`, `<`, `>`, backslash, inner spaces) is
   rejected with a tool error; surrounding whitespace is trimmed first, as for every other text field.
-  A `codex://threads/...` link opens that thread in the Codex desktop app. On a phone, the ChatGPT app opens the same
-  thread only while the computer is reachable through Codex remote access, and otherwise lands on the Codex overview
-  (reported in [openai/codex#48668](https://github.com/openai/codex/issues/48668); there is no documented mobile link
-  format yet). On touch devices the inbox says so under the button.
+  A `codex://threads/...` link opens that thread in the Codex desktop app. On an iPhone, ChatGPT has been reported to
+  open the same thread through Codex remote access to the computer
+  ([openai/codex#48668](https://github.com/openai/codex/issues/48668)); there is no documented mobile link format, and
+  without that access it may stop at the Codex overview. On touch devices the inbox says so under the button.
 - `clear_status` `{job}`: removes one of the caller's own jobs. A connection can only ever read, change or clear its own jobs.
 - Limits: 30 distinct jobs per connection (further new keys get a tool error until one is cleared), 600 reports per
   connection and clock hour (counted in `job_report_usage`: numbers only). Jobs without a report for 7 days (and no run still ahead) are deleted

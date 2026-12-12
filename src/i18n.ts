@@ -143,7 +143,7 @@ export interface Messages {
   jobDetails: string;
   jobRemove: string;
   openInCodex: string;
-  /** Shown under a codex:// link on touch devices only: ChatGPT mobile reaches the thread only through Codex remote access. */
+  /** Shown under a codex:// link on touch devices only: ChatGPT mobile reaches the thread through Codex remote access, if at all. */
   openInCodexPhoneNote: string;
   openInClaude: string;
   openLink: string;
@@ -350,7 +350,7 @@ const de = {
   jobDetails: "Details",
   jobRemove: "Entfernen",
   openInCodex: "In Codex öffnen",
-  openInCodexPhoneNote: "Am Handy springt das nur in den Thread, wenn dein Computer per Codex-Fernsteuerung erreichbar ist; sonst landest du in der Codex-Übersicht.",
+  openInCodexPhoneNote: "Am Handy führt das über die Codex-Fernsteuerung deines Computers in den Thread; ist der nicht erreichbar, bleibt es womöglich bei der Codex-Übersicht.",
   openInClaude: "In Claude öffnen",
   openLink: "Öffnen",
 
@@ -571,7 +571,7 @@ const en: Messages = {
   jobDetails: "Details",
   jobRemove: "Remove",
   openInCodex: "Open in Codex",
-  openInCodexPhoneNote: "On a phone this opens the thread only while your computer is reachable through Codex remote access; otherwise you land on the Codex overview.",
+  openInCodexPhoneNote: "On a phone this reaches the thread through Codex remote access to your computer; if that is not reachable, it may stop at the Codex overview.",
   openInClaude: "Open in Claude",
   openLink: "Open",
 
