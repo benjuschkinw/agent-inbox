@@ -171,6 +171,8 @@ details.quiet>summary{font-size:.9375rem;font-weight:600;color:var(--muted)}
 .jn{flex:none;color:var(--muted);font-size:.75rem;font-variant-numeric:tabular-nums}
 .jrow p{margin:4px 0 8px}
 .jrow a.open{min-height:40px;margin:4px 0 8px}
+.open-note{display:none;margin:-4px 0 8px;color:var(--muted);font-size:.8125rem;line-height:1.4}
+@media (hover:none) and (pointer:coarse){.open-note{display:block}}
 .jremove{margin:4px 0 8px}
 .jremove button{min-height:40px;padding:0 14px;font-size:.875rem}
 .conn-head{display:flex;align-items:flex-start;gap:12px}
