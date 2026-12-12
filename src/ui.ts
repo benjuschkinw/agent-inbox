@@ -333,7 +333,9 @@ function jobLink(m: Messages, url: string): string {
   const label = codex ? m.openInCodex : url.startsWith("claude://") ? m.openInClaude : m.openLink;
   // rel only means something for http(s); a custom scheme hands off to the local app.
   const rel = codex || url.startsWith("claude://") ? "" : ' rel="noopener"';
-  return `<a class="open" href="${esc(url)}"${rel}>${esc(label)}</a>`;
+  const link = `<a class="open" href="${esc(url)}"${rel}>${esc(label)}</a>`;
+  // ChatGPT on iOS/Android takes codex:// but cannot open a given thread yet (openai/codex#48668); say so on touch devices.
+  return codex ? `${link}<p class="open-note">${esc(m.openInCodexPhoneNote)}</p>` : link;
 }
 
 /** "silent for 13 hr" / "silent for 3 days" for a resting entry. */
