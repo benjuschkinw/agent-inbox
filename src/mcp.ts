@@ -13,8 +13,9 @@ import {
   withdrawItem,
   type Item,
 } from "./store";
+import { advanceDelivery, pending, validRoute } from "./delivery";
 import { notifyNewItem } from "./push";
-import { JOB_STATES, LIMITS, validateAsk, validateClearStatus, validateMarkDone, validateNoArgs, validateReportStatus, validateWithdraw } from "./validate";
+import { isItemId, JOB_STATES, LIMITS, validateAsk, validateClearStatus, validateMarkDone, validateNoArgs, validateReportStatus, validateWithdraw } from "./validate";
 
 /**
  * Minimal MCP server over streamable HTTP, plain JSON responses only (no SSE, no sessions).
@@ -309,6 +310,16 @@ export async function handleMcp(
       return rpcResult(id, {});
     case "tools/list":
       return rpcResult(id, { tools: TOOLS });
+    case "inbox/pending":
+      return rpcResult(id, await pending(env.DB, connection.connectionId));
+    case "inbox/delivery": {
+      const { ids, state, route } = (params ?? {}) as Record<string, unknown>;
+      if (!validRoute(route) || !Array.isArray(ids) || !ids.length || ids.length > LIMITS.maxActivePerConnection ||
+          !ids.every(isItemId) || (state !== "waking" && state !== "failed" && state !== "received")) {
+        return rpcError(id, -32602, "Invalid delivery");
+      }
+      return rpcResult(id, { changed: await advanceDelivery(env.DB, connection.connectionId, route, ids, state) });
+    }
     case "tools/call": {
       if (typeof params !== "object" || params === null || Array.isArray(params)) {
         return rpcError(id, -32602, "Invalid params");
@@ -316,7 +327,10 @@ export async function handleMcp(
       const { name, arguments: args } = params as { name?: unknown; arguments?: unknown };
       if (typeof name !== "string") return rpcError(id, -32602, "Invalid params: name required");
       if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32602, `Unknown tool: ${name.slice(0, 64)}`);
-      return rpcResult(id, await callTool(env, connection, name, args, waitUntil));
+      const meta = (params as { _meta?: Record<string, unknown> })._meta;
+      const route = meta?.["agent-inbox/route"];
+      if (route !== undefined && !validRoute(route)) return rpcError(id, -32602, "Invalid session route");
+      return rpcResult(id, await callTool(env, connection, name, args, waitUntil, route ?? null));
     }
     default:
       return rpcError(id, -32601, "Method not found");
@@ -331,13 +345,14 @@ async function callTool(
   name: string,
   args: unknown,
   waitUntil: (promise: Promise<unknown>) => void,
+  route: string | null,
 ): Promise<ToolResult> {
   switch (name) {
     case "ask": {
       const now = Date.now();
       const input = validateAsk(args, now);
       if (!input.ok) return toolError(`Invalid input: ${input.error}`);
-      const outcome = await createItem(env.DB, { id: connection.connectionId, label: connection.label }, input.value, now);
+      const outcome = await createItem(env.DB, { id: connection.connectionId, label: connection.label }, input.value, now, route);
       if (outcome.kind === "budget") {
         return toolError(
           `Too many new questions (limit ${LIMITS.askBudget} per 24 hours). Wait before asking more; identical re-asks do not count.`,
@@ -373,8 +388,8 @@ async function callTool(
       // (an answer is never shown as picked up before it was read), and the marker is only written once the
       // read succeeded, so a failed read cannot count as a pickup.
       const pickedAt = Date.now();
-      const { answered, open, expired } = await listForConnection(env.DB, connection.connectionId);
-      waitUntil(recordPickup(env.DB, { id: connection.connectionId, label: connection.label }, pickedAt).catch(() => console.warn("pickup: record failed")));
+      const { answered, open, expired } = await listForConnection(env.DB, connection.connectionId, pickedAt, route);
+      if (!route) waitUntil(recordPickup(env.DB, { id: connection.connectionId, label: connection.label }, pickedAt).catch(() => console.warn("pickup: record failed")));
       const openItem = (i: Item) => ({
         id: i.id,
         question: i.question,
@@ -402,13 +417,13 @@ async function callTool(
     case "mark_done": {
       const input = validateMarkDone(args);
       if (!input.ok) return toolError(`Invalid input: ${input.error}`);
-      const outcome = await markDone(env.DB, connection.connectionId, input.value.id, input.value.result);
+      const outcome = await markDone(env.DB, connection.connectionId, input.value.id, input.value.result, Date.now(), route);
       if (!outcome.ok) {
         if (outcome.reason === "not_found") return toolError("No such item.");
         // A question that expired unanswered can never be 'done' (the table ties 'done' to an
         // answer), but the agent still did something about it: keep that note and close it.
         if (outcome.item && outcome.item.deadlineAt !== null && (isExpired(outcome.item, Date.now()) || outcome.item.status === "withdrawn")) {
-          const closed = await closeExpiredWithResult(env.DB, connection.connectionId, input.value.id, input.value.result);
+          const closed = await closeExpiredWithResult(env.DB, connection.connectionId, input.value.id, input.value.result, Date.now(), route);
           if (closed.ok) {
             return toolOk({
               id: closed.item.id,
@@ -427,7 +442,7 @@ async function callTool(
     case "withdraw": {
       const input = validateWithdraw(args);
       if (!input.ok) return toolError(`Invalid input: ${input.error}`);
-      const outcome = await withdrawItem(env.DB, connection.connectionId, input.value.id);
+      const outcome = await withdrawItem(env.DB, connection.connectionId, input.value.id, Date.now(), route);
       if (!outcome.ok) {
         return outcome.reason === "not_found"
           ? toolError("No such item.")

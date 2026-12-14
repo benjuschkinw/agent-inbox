@@ -172,6 +172,19 @@ export function demoData(lang: Lang, now: number): DemoData {
     context: t("The accent is currently used for the recording badge only.", "Der Akzent wird bisher nur für die Aufnahme-Markierung verwendet."),
   });
 
+  const checkout = item({
+    id: "600b626e-50fc-49ab-a075-bbd37cd10565",
+    connectionId: CONNECTION.codex,
+    label: "codex",
+    createdAt: now - 2 * HOUR,
+    status: "answered",
+    delivery: "received",
+    answeredAt: now - 30 * MINUTE,
+    question: t("Which test should I fix first in PR #214?", "Welchen Test soll ich in PR #214 zuerst reparieren?"),
+    answer: t("Fix the checkout test", "Zuerst den Checkout-Test"),
+    context: t("Two tests fail intermittently.", "Zwei Tests schlagen gelegentlich fehl."),
+  });
+
   const vat = item({
     id: ITEM.vat,
     connectionId: CONNECTION.chatgpt,
@@ -237,7 +250,7 @@ export function demoData(lang: Lang, now: number): DemoData {
       { connectionId: CONNECTION.codex, label: "codex", count: 1 },
     ],
     // Newest first by the time the row shows (done, withdrawn, answered, deadline, created).
-    history: [accent, vat, cache, databases, webhook],
+    history: [accent, checkout, vat, cache, databases, webhook],
   };
 
   const jobs: Job[] = [

@@ -5,7 +5,7 @@ import { Backdrop, GradientText, Headline, Pulse, ease, setupColor, useLayout } 
 
 const PANES: { agent: string; task: string; log: string[]; ask: string }[] = [
   { agent: "claude-code", task: "api-refactor", log: ["✓ 38 files changed", "✓ typecheck passed"], ask: "Delete the old /v1 routes?" },
-  { agent: "codex", task: "flaky-tests", log: ["✓ 680 tests, 1 flaky", "✓ PR #214 is green"], ask: "Merge PR #214?" },
+  { agent: "codex", task: "flaky-tests", log: ["✓ 680 tests, 2 flaky", "✓ PR #214 reviewed"], ask: "Which test first?" },
   { agent: "chatgpt", task: "research", log: ["✓ 12 sources read", "✓ summary drafted"], ask: "Include last year's data?" },
   { agent: "chatgpt", task: "Dot · triage", log: ["✓ 9 threads triaged", "✓ reply drafted"], ask: "Send the reply to the team?" },
   { agent: "chatgpt", task: "scheduled 07:00", log: ["✓ sales data pulled", "✓ digest drafted"], ask: "Which region to compare?" },

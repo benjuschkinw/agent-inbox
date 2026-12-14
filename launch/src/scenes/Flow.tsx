@@ -39,29 +39,29 @@ const P: React.FC<{ children: React.ReactNode }> = ({ children }) => <span style
 
 const lines = (): Line[] => {
   const l: [React.ReactNode, string?][] = [
-    [<><span style={{ color: C.muted }}>codex ›</span> tools/call <span style={{ color: C.to }}>ask</span></>],
+    [<><span style={{ color: C.muted }}>codex ›</span> inbox <span style={{ color: C.to }}>ask</span></>],
     [<P>{"{"}</P>],
-    [<>  <K k="question" /><P>: </P><S s="Merge PR #214 although one flaky test is red?" /><P>,</P></>],
+    [<>  <K k="question" /><P>: </P><S s="Which test should I fix first in PR #214?" /><P>,</P></>],
     [<>  <K k="options" /><P>: [</P></>],
-    [<>    <S s="Merge and mark the test flaky" /><P>,</P></>],
-    [<>    <S s="Fix the test first" /><P>,</P></>],
-    [<>    <S s="Close the PR" /></>],
+    [<>    <S s="Fix the checkout test" /><P>,</P></>],
+    [<>    <S s="Fix the search test" /><P>,</P></>],
+    [<>    <S s="Investigate both first" /></>],
     [<>  <P>],</P></>],
-    [<>  <K k="recommendation" /><P>: </P><S s="Merge and mark the test flaky" /><P>,</P></>],
-    [<>  <K k="deadline" /><P>: </P><S s="2026-12-10T09:00+01:00" /><P>,</P></>],
-    [<>  <K k="if_no_answer" /><P>: </P><S s="I leave the PR open." /></>],
+    [<>  <K k="recommendation" /><P>: </P><S s="Fix the checkout test" /><P>,</P></>],
+    [<>  <K k="deadline" /><P>: </P><S s="2026-12-10T09:00:00+01:00" /><P>,</P></>],
+    [<>  <K k="if_no_answer" /><P>: </P><S s="I’ll investigate both." /></>],
     [<P>{"}"}</P>],
   ];
   return [
     ...l.map(([text], i) => ({ text, at: 4 + i * 6 })),
     { text: "… waiting for an answer", color: C.orange, at: 80, until: T.received },
-    { text: "✓ answer received", color: C.green, at: T.received },
-    { text: '  "Merge and mark the test flaky"', at: T.received + 14 },
-    { text: <><span style={{ color: C.muted }}>codex ›</span> marking the test flaky, merging #214</>, at: T.received + 34 },
+    { text: "✓ check_answers · original chat", color: C.green, at: T.received },
+    { text: '  "Fix the checkout test"', at: T.received + 14 },
+    { text: <><span style={{ color: C.muted }}>codex ›</span> reproducing the checkout failure</>, at: T.received + 34 },
   ];
 };
 
-const STEPS = ["Agent asks", "Phone buzzes", "One tap", "Agent continues"];
+const STEPS = ["Agent asks", "Phone buzzes", "You answer", "Same chat resumes"];
 
 const Stepper: React.FC<{ active: number; size: number; compact?: boolean }> = ({ active, size, compact }) =>
   compact ? (
@@ -143,7 +143,7 @@ const LockScreen: React.FC<{ w: number }> = ({ w }) => {
 const QUEUE: { agent: string; q: string; due?: string; until: number }[] = [
   { agent: "claude-code", q: "Apply the migration to production now?", until: T.list + 14 },
   { agent: "chatgpt", q: "Which region should the weekly report compare?", until: T.codex - 6 },
-  { agent: "codex", q: "Merge PR #214 although one flaky test is red?", due: "due 09:00", until: Infinity },
+  { agent: "codex", q: "Which test should I fix first in PR #214?", due: "due 09:00", until: Infinity },
 ];
 
 const Queue: React.FC<{ size: number; inline?: boolean }> = ({ size, inline }) => {
@@ -173,10 +173,10 @@ const Queue: React.FC<{ size: number; inline?: boolean }> = ({ size, inline }) =
 };
 
 const BEATS: { from: number; label: string; text?: string; queue?: true }[] = [
-  { from: 0, label: "codex asks", text: "Merge PR #214 although one flaky test is red?" },
+  { from: 0, label: "codex asks", text: "Which test should I fix first in PR #214?" },
   { from: T.tapPush + 10, label: "3 open · one inbox", queue: true },
-  { from: T.tapOption + 4, label: "you answer", text: "Merge and mark the test flaky" },
-  { from: T.received, label: "codex continues", text: "Marking the test flaky, merging #214." },
+  { from: T.tapOption + 4, label: "you answer", text: "Fix the checkout test" },
+  { from: T.received, label: "codex · local bridge", text: "I’ll reproduce the checkout failure." },
 ];
 
 const Caption: React.FC<{ size: number; width: number; inline?: boolean; style: React.CSSProperties }> = ({ size, width, inline, style }) => {
@@ -260,7 +260,7 @@ export const Flow: React.FC = () => {
         <Stepper active={active} size={vertical ? 34 : 22} compact={vertical} />
       </div>
       <Terminal
-        title="~/repo · codex · MCP"
+        title="~/repo · codex · local bridge"
         lines={lines()}
         width={term.width}
         font={term.font}

@@ -9,6 +9,22 @@ beforeAll(() => {
 const ping = async (token: string, env: Record<string, unknown>) => (await rpc(token, "ping", undefined, env)).status;
 
 describe("static bearer tokens (CLI agents)", () => {
+  it("provisions the optional bridge separately without aliasing existing credentials", async () => {
+    const device = await makeStaticToken();
+    const existing = await makeStaticToken();
+    const binding = { BRIDGE_TOKEN_HASH: device.hash };
+    const env = { ...staticEnv(existing), ...binding };
+    expect(await ping(device.token, binding)).toBe(200);
+    expect(await ping(device.token, env)).toBe(200);
+    expect(await ping(existing.token, env)).toBe(200);
+    expect(await ping(device.token, staticEnv(existing))).toBe(401);
+    for (const bad of [existing.hash, "0".repeat(64), "bad"]) {
+      expect(await ping(existing.token, { ...env, BRIDGE_TOKEN_HASH: bad })).toBe(401);
+    }
+    expect(await ping(device.token, { ...binding, ...staticEnv({ ...existing, label: "inbox-bridge" }) })).toBe(401);
+    expect(await ping(device.token, { ...binding, STATIC_TOKEN_HASHES: "invalid" })).toBe(401);
+  });
+
   it("accepts a configured token and binds it to its label", async () => {
     const a = await makeStaticToken();
     const b = await makeStaticToken();

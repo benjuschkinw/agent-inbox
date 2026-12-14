@@ -1,7 +1,7 @@
 import { AuthorizationError, CimdFetchError } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "./env";
 import { verifyAccess, type AccessResult } from "./access";
-import { parseVapid, staticLabels } from "./config";
+import { BRIDGE_LABEL, parseVapid, staticLabels } from "./config";
 import { checkCsrf, csrfCookieHeaders, issueCsrf } from "./csrf";
 import { errorPage, esc, htmlResponse, redirect, securityHeaders } from "./html";
 import { langOf, messagesFor, type Lang, type Messages } from "./i18n";
@@ -216,6 +216,10 @@ function lifecycleLine(m: Messages, item: Item, now: number, pickups: ReadonlyMa
   if (item.result !== null) {
     const head = resultHeadline(item.result);
     return head === "" ? "" : `<p class="life life-done">${esc(m.lifeDone(head))}</p>\n`;
+  }
+  if (item.delivery && (item.status === "answered" || isExpired(item, now))) {
+    const tone = item.delivery === "failed" ? "late" : item.delivery === "received" ? "picked" : "wait";
+    return `<p class="life life-${tone}">${esc(m.delivery[item.delivery])}</p>\n`;
   }
   if (item.status !== "answered" || item.answeredAt === null) return "";
   const checked = pickups.get(item.connectionId);
@@ -582,7 +586,7 @@ async function renderInbox(request: Request, env: Env, email: string, url: URL):
   ]);
   const connections = [
     ...oauth.map((c) => ({ id: c.id, label: c.label })),
-    ...[...staticLabels(env.STATIC_TOKEN_HASHES)].map((label) => ({ id: staticConnectionId(label), label, static: true })),
+    ...[...staticLabels(env)].map((label) => ({ id: staticConnectionId(label), label, static: true })),
   ];
   const historyPickups = await listPickupsFor(env.DB, inbox.history.map((i) => i.connectionId));
   const csrf = issueCsrf(request);
@@ -832,7 +836,7 @@ async function renderConnections(request: Request, env: Env, url: URL): Promise<
   const lang = langOf(env);
   const m = messagesFor(lang);
   const [oauth, pickups, unread, weekly] = await Promise.all([listConnections(env.DB), listPickups(env.DB), listUnreadAnswers(env.DB), weeklyQuestionCounts(env.DB)]);
-  const statics = [...staticLabels(env.STATIC_TOKEN_HASHES)].sort();
+  const statics = [...staticLabels(env)].sort();
   const csrf = issueCsrf(request);
   const now = Date.now();
   const last = (id: string): string => {
@@ -861,7 +865,7 @@ ${head(c.label, m.oauthConnectedHtml(esc(formatTime(m, c.createdAt)), last(c.id)
   const staticRows = statics.map(
     (label) => `<article class="conn">
 ${head(label, m.staticTokenHtml(last(staticConnectionId(label))), staticConnectionId(label))}
-<p class="meta">${esc(m.staticRemoval)}</p>
+<p class="meta">${esc(label === BRIDGE_LABEL && env.BRIDGE_TOKEN_HASH !== undefined ? m.bridgeRemoval : m.staticRemoval)}</p>
 </article>`,
   );
   const flash =
@@ -941,7 +945,7 @@ async function getAuthorize(request: Request, env: Env): Promise<Response> {
     const consent = await oauth.beginConsent(authRequest);
     const csrf = issueCsrf(request);
     const connections = await listConnections(env.DB);
-    const taken = new Set([...connections.map((c) => c.label), ...staticLabels(env.STATIC_TOKEN_HASHES)]);
+    const taken = new Set([...connections.map((c) => c.label), ...staticLabels(env)]);
     const suggested = freeLabel(slugifyLabel(details.clientName), taken);
 
     const origin = details.clientDomain
@@ -1026,7 +1030,7 @@ async function postAuthorize(request: Request, env: Env): Promise<Response> {
       if (!isValidLabel(label)) {
         return errorPage(lang, 400, m.labelInvalid, null);
       }
-      if (staticLabels(env.STATIC_TOKEN_HASHES).has(label) || (await labelExists(env.DB, label))) {
+      if (staticLabels(env).has(label) || (await labelExists(env.DB, label))) {
         return errorPage(lang, 409, m.labelTaken(label), null);
       }
       connectionId = newOAuthConnectionId();

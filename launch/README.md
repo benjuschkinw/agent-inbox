@@ -76,7 +76,7 @@ Two sources, both with a fixed clock so ages and the deadline read the same on e
 
 - The `ask` flow (`question.png`, `question-tapped.png`, `sent.png`, `sendbar.png`): a throwaway Vitest test in the main
   project sends three questions through the real `ask` tool (codex's with `deadline` and `if_no_answer`, so the card
-  carries the "Due" chip and the "Without an answer" line), answers codex's through the real form, and writes `/inbox`
+  carries the "Due" chip and the "Without an answer" line), answers the checkout question through the real form, simulates pickup by the same chat, and writes `/inbox`
   and the page after answering to HTML with `toMatchFileSnapshot`.
 - The feature shots (`running.png`, `jk*.png`, `voice-*.png`): the static demo (`npm run demo`, data in
   `src/demo-fixtures.ts`) with its two "Demo" notes removed.
