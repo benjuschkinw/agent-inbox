@@ -24,7 +24,7 @@ import { isItemId, JOB_STATES, LIMITS, validateAsk, validateClearStatus, validat
  * which makes modern clients fall back to the initialize handshake. GET/DELETE -> 405.
  */
 
-const SERVER_INFO = { name: "agent-inbox", version: "0.1.0" } as const;
+const SERVER_INFO = { name: "agent-inbox", version: "0.2.0" } as const;
 const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INFORMATION_ONLY =

@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
 import { call, csrfSession, installFetchMock, makeStaticToken, postAnswer, rpc, staticConnectionId, staticEnv, tool } from "./helpers";
+import { version } from "../package.json";
 import { LIMITS } from "../src/validate";
 
 beforeAll(() => {
@@ -29,6 +30,7 @@ describe("MCP protocol subset", () => {
     const initBody = (await init.json()) as any;
     expect(initBody.result.protocolVersion).toBe("2025-06-18");
     expect(initBody.result.capabilities.tools).toBeDefined();
+    expect(initBody.result.serverInfo.version).toBe(version);
     expect(initBody.result.serverInfo.name).toBe("agent-inbox");
 
     const unknownVersion = (await (await rpc(a.token, "initialize", { protocolVersion: "1999-01-01" }, a.env)).json()) as any;
