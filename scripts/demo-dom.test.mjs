@@ -123,7 +123,7 @@ describe("the demo in a DOM", () => {
     assert.ok(first.querySelector(".life-wait"), "the card does not say the answer waits for pickup");
     assert.equal(first.querySelector("pre").textContent, "Run it tonight at 02:00\n\nFine by me.");
     assert.match(tab(document, "offen"), /\(2\)$/);
-    assert.match(tab(document, "verlauf"), /\(6\)$/);
+    assert.ok(tab(document, "verlauf").endsWith(`(${before + 1})`));
     assert.equal(document.querySelector(".kpi .num").textContent, "2");
     assert.equal(flash(document), "1 answer sent.");
     await quiet(page, "sending an answer");
@@ -133,6 +133,8 @@ describe("the demo in a DOM", () => {
     const page = openDemo();
     const { document } = page;
     const id = idOf(cards(document, "offen")[0]);
+    const historyCount = document.querySelectorAll("#panel-verlauf article.hist").length;
+    assert.ok(document.querySelector("#panel-verlauf").textContent.includes("Retrieved by the original chat"));
     for (let round = 0; round < 2; round++) {
       const open = cards(document, "offen").find((c) => idOf(c) === id);
       assert.ok(open, `round ${round}: the question is not among the open ones`);
@@ -154,7 +156,7 @@ describe("the demo in a DOM", () => {
       assert.match(tab(document, "offen"), /\(3\)$/);
       assert.match(tab(document, "spaeter"), /\(1\)$/);
     }
-    assert.equal(document.querySelectorAll("#panel-verlauf article.hist").length, 5);
+    assert.equal(document.querySelectorAll("#panel-verlauf article.hist").length, historyCount);
     await quiet(page, "parking and bringing back");
   });
 

@@ -1,10 +1,13 @@
 import { LIMITS, type AskInput, type JobState, type ReportInput } from "./validate";
 import { sha256Hex } from "./util";
-import { OVERDUE_AFTER_MS, PAUSED_REST_AFTER_MS, SILENT_REST_AFTER_MS, restingSql } from "./version";
+import { unreadSql, OVERDUE_AFTER_MS, PAUSED_REST_AFTER_MS, SILENT_REST_AFTER_MS, restingSql } from "./version";
 
 export type Status = "open" | "answered" | "done" | "withdrawn";
 
+export type Delivery = "waiting" | "waking" | "received" | "failed";
+
 export interface Item {
+  delivery?: Delivery | null;
   id: string;
   connectionId: string;
   label: string;
@@ -32,6 +35,7 @@ export interface Item {
 }
 
 interface Row {
+  delivery: Delivery | null;
   id: string;
   connection_id: string;
   label: string;
@@ -56,7 +60,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, connection_id, label, question, context, options_json, recommendation, status, answer, result, created_at, answered_at, done_at, withdrawn_at, snoozed_at, urgent, tag, why, recommendation_reason, deadline_at, if_no_answer";
+  "id, connection_id, label, question, context, options_json, recommendation, status, answer, result, created_at, answered_at, done_at, withdrawn_at, snoozed_at, urgent, tag, why, recommendation_reason, deadline_at, if_no_answer, delivery";
 
 /**
  * A question expires when its deadline passes while it is still open: no row is written, the state
@@ -73,12 +77,13 @@ export function isExpired(item: Item, now: number): boolean {
  * `NOT (deadline_at <= ?1)` is NULL for a row without a deadline and would drop it, so the
  * positive and the negative form are spelled out separately.
  */
-const expiredSql = (now: string) => `status = 'open' AND deadline_at IS NOT NULL AND deadline_at <= ${now}`;
+export const expiredSql = (now: string) => `status = 'open' AND deadline_at IS NOT NULL AND deadline_at <= ${now}`;
 const notExpiredSql = (now: string) => `(deadline_at IS NULL OR deadline_at > ${now})`;
 
 function toItem(row: Row): Item {
   return {
     id: row.id,
+    delivery: row.delivery,
     connectionId: row.connection_id,
     label: row.label,
     question: row.question,
@@ -135,14 +140,15 @@ export interface ConnectionRef {
  * Zero changed rows therefore means: identical active item, active cap reached, or budget used up.
  * An identical re-ask returns the existing item and does not consume budget.
  */
-export async function createItem(db: D1Database, conn: ConnectionRef, input: AskInput, now = Date.now()): Promise<AskOutcome> {
+export async function createItem(db: D1Database, conn: ConnectionRef, input: AskInput, now = Date.now(), route: string | null = null): Promise<AskOutcome> {
   const id = crypto.randomUUID();
-  const fp = await fingerprint(input);
+  const content = await fingerprint(input);
+  const fp = route ? await sha256Hex(route + ":" + content) : content;
   const result = await db
     .prepare(
       `INSERT INTO items (id, connection_id, label, question, context, options_json, recommendation, fingerprint, status, created_at,
-                          urgent, tag, why, recommendation_reason, deadline_at, if_no_answer)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open', ?9, ?13, ?14, ?15, ?16, ?17, ?18
+                          urgent, tag, why, recommendation_reason, deadline_at, if_no_answer, route, delivery)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open', ?9, ?13, ?14, ?15, ?16, ?17, ?18, ?19, CASE WHEN ?19 IS NOT NULL THEN 'waiting' END
        WHERE (SELECT COUNT(*) FROM items WHERE connection_id = ?2 AND status IN ('open', 'answered')) < ?10
          AND (SELECT COUNT(*) FROM items WHERE connection_id = ?2 AND created_at > ?11) < ?12
        ON CONFLICT DO NOTHING`,
@@ -166,10 +172,11 @@ export async function createItem(db: D1Database, conn: ConnectionRef, input: Ask
       input.recommendationReason,
       input.deadlineAt,
       input.ifNoAnswer,
+      route,
     )
     .run();
   if (result.meta.changes > 0) {
-    const created = await getItem(db, conn.id, id);
+    const created = await getItem(db, conn.id, id, route);
     if (!created) throw new Error("created item vanished");
     return { kind: "created", item: created };
   }
@@ -186,8 +193,8 @@ export async function createItem(db: D1Database, conn: ConnectionRef, input: Ask
 }
 
 /** Always scoped to the connection id: another connection's id is indistinguishable from a missing one. */
-export async function getItem(db: D1Database, connectionId: string, id: string): Promise<Item | null> {
-  const row = await db.prepare(`SELECT ${COLUMNS} FROM items WHERE id = ?1 AND connection_id = ?2`).bind(id, connectionId).first<Row>();
+export async function getItem(db: D1Database, connectionId: string, id: string, route: string | null = null): Promise<Item | null> {
+  const row = await db.prepare(`SELECT ${COLUMNS} FROM items WHERE id = ?1 AND connection_id = ?2 AND route IS ?3`).bind(id, connectionId, route).first<Row>();
   return row ? toItem(row) : null;
 }
 
@@ -200,15 +207,16 @@ export async function listForConnection(
   db: D1Database,
   connectionId: string,
   now = Date.now(),
+  route: string | null = null,
 ): Promise<{ answered: Item[]; open: Item[]; expired: Item[] }> {
   const [answered, open] = await Promise.all([
     db
-      .prepare(`SELECT ${COLUMNS} FROM items WHERE connection_id = ?1 AND status = 'answered' ORDER BY answered_at ASC, id ASC LIMIT 100`)
-      .bind(connectionId)
+      .prepare(`SELECT ${COLUMNS} FROM items WHERE connection_id = ?1 AND route IS ?2 AND status = 'answered' ORDER BY answered_at ASC, id ASC LIMIT 100`)
+      .bind(connectionId, route)
       .all<Row>(),
     db
-      .prepare(`SELECT ${COLUMNS} FROM items WHERE connection_id = ?1 AND status = 'open' ORDER BY created_at ASC, id ASC LIMIT 100`)
-      .bind(connectionId)
+      .prepare(`SELECT ${COLUMNS} FROM items WHERE connection_id = ?1 AND route IS ?2 AND status = 'open' ORDER BY created_at ASC, id ASC LIMIT 100`)
+      .bind(connectionId, route)
       .all<Row>(),
   ]);
   const items = open.results.map(toItem);
@@ -245,12 +253,12 @@ export async function answerItem(
 }
 
 /** answered -> done (agent side, own items only). Idempotent for an identical repeated call. */
-export async function markDone(db: D1Database, connectionId: string, id: string, resultText: string, now = Date.now()): Promise<Transition> {
+export async function markDone(db: D1Database, connectionId: string, id: string, resultText: string, now = Date.now(), route: string | null = null): Promise<Transition> {
   const result = await db
-    .prepare(`UPDATE items SET status = 'done', result = ?3, done_at = ?4 WHERE id = ?1 AND connection_id = ?2 AND status = 'answered'`)
-    .bind(id, connectionId, resultText, now)
+    .prepare(`UPDATE items SET status = 'done', result = ?3, done_at = ?4 WHERE id = ?1 AND connection_id = ?2 AND route IS ?5 AND status = 'answered'`)
+    .bind(id, connectionId, resultText, now, route)
     .run();
-  const item = await getItem(db, connectionId, id);
+  const item = await getItem(db, connectionId, id, route);
   if (!item) return { ok: false, reason: "not_found" };
   if (result.meta.changes > 0) return { ok: true, item };
   if (item.status === "done" && item.result === resultText) return { ok: true, item, alreadyApplied: true };
@@ -269,15 +277,16 @@ export async function closeExpiredWithResult(
   id: string,
   resultText: string,
   now = Date.now(),
+  route: string | null = null,
 ): Promise<Transition> {
   const result = await db
     .prepare(
       `UPDATE items SET status = 'withdrawn', withdrawn_at = ?4, result = ?3
-       WHERE id = ?1 AND connection_id = ?2 AND ${expiredSql("?4")}`,
+       WHERE id = ?1 AND connection_id = ?2 AND route IS ?5 AND ${expiredSql("?4")}`,
     )
-    .bind(id, connectionId, resultText, now)
+    .bind(id, connectionId, resultText, now, route)
     .run();
-  const item = await getItem(db, connectionId, id);
+  const item = await getItem(db, connectionId, id, route);
   if (!item) return { ok: false, reason: "not_found" };
   if (result.meta.changes > 0) return { ok: true, item };
   if (item.status === "withdrawn" && item.result === resultText) return { ok: true, item, alreadyApplied: true };
@@ -289,12 +298,12 @@ export async function closeExpiredWithResult(
  * An expired question is still open, so withdrawing it keeps working: that is how an agent
  * closes a question whose deadline it let pass.
  */
-export async function withdrawItem(db: D1Database, connectionId: string, id: string, now = Date.now()): Promise<Transition> {
+export async function withdrawItem(db: D1Database, connectionId: string, id: string, now = Date.now(), route: string | null = null): Promise<Transition> {
   const result = await db
-    .prepare(`UPDATE items SET status = 'withdrawn', withdrawn_at = ?3 WHERE id = ?1 AND connection_id = ?2 AND status = 'open'`)
-    .bind(id, connectionId, now)
+    .prepare(`UPDATE items SET status = 'withdrawn', withdrawn_at = ?3 WHERE id = ?1 AND connection_id = ?2 AND route IS ?4 AND status = 'open'`)
+    .bind(id, connectionId, now, route)
     .run();
-  const item = await getItem(db, connectionId, id);
+  const item = await getItem(db, connectionId, id, route);
   if (!item) return { ok: false, reason: "not_found" };
   if (result.meta.changes > 0) return { ok: true, item };
   if (item.status === "withdrawn") return { ok: true, item, alreadyApplied: true };
@@ -470,7 +479,7 @@ export async function listUnreadAnswers(db: D1Database): Promise<Map<string, num
   const rows = await db
     .prepare(
       `SELECT i.connection_id, COUNT(*) AS n FROM items i LEFT JOIN connection_pickups p ON p.connection_id = i.connection_id
-       WHERE i.status = 'answered' AND (p.last_check_at IS NULL OR i.answered_at > p.last_check_at)
+       WHERE i.status = 'answered' AND ${unreadSql}
        GROUP BY i.connection_id LIMIT 500`,
     )
     .all<{ connection_id: string; n: number }>();
@@ -490,7 +499,10 @@ export async function listPickupsFor(db: D1Database, ids: string[]): Promise<Map
 
 export async function listPickups(db: D1Database): Promise<Map<string, number>> {
   const rows = await db
-    .prepare(`SELECT connection_id, last_check_at FROM connection_pickups LIMIT 500`)
+    .prepare(`SELECT connection_id, MAX(checked) AS last_check_at FROM (
+      SELECT connection_id, last_check_at AS checked FROM connection_pickups
+      UNION ALL SELECT connection_id, delivery_at FROM items WHERE delivery = 'received'
+    ) GROUP BY connection_id LIMIT 500`)
     .all<{ connection_id: string; last_check_at: number }>();
   return new Map(rows.results.map((r) => [r.connection_id, r.last_check_at]));
 }

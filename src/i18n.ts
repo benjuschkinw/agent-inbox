@@ -123,6 +123,7 @@ export interface Messages {
   lifeDone(head: string): string;
   /** Trusted markup: `ago` is already escaped; `late` adds the "the agent may not come back" hint. */
   lifeWaitingHtml(ago: string, late: boolean): string;
+  delivery: Record<import("./store").Delivery, string>;
   lifePickedHtml(ago: string): string;
 
   // jobs
@@ -209,6 +210,7 @@ export interface Messages {
   staticTokenHtml(last: string): string;
   disconnectConfirm(label: string): string;
   disconnectButton: string;
+  bridgeRemoval: string;
   staticRemoval: string;
   disconnectedFlash: string;
   disconnectedWithdrawn(n: number): string;
@@ -333,6 +335,12 @@ const de = {
   lifeDone: (head) => `Erledigt: ${head}`,
   lifeWaitingHtml: (ago, late) =>
     `Antwort wartet auf Abholung &middot; beantwortet ${ago}${late ? " &middot; der Agent meldet sich vielleicht nicht mehr" : ""}`,
+  delivery: {
+    waiting: "Wartet auf den ursprünglichen Chat",
+    waking: "Chat wird benachrichtigt · Abruf steht aus",
+    failed: "Chat konnte nicht fortgesetzt werden · im ursprünglichen Chat nachsehen",
+    received: "Vom ursprünglichen Chat abgerufen · Ergebnis steht aus",
+  },
   lifePickedHtml: (ago) => `Abgeholt, Ergebnis steht aus &middot; Agent sah zuletzt ${ago} nach`,
 
   jobOverdue: "überfällig",
@@ -363,7 +371,7 @@ const de = {
   unreadAnswers: (n) => `${dePlural(n, "Antwort", "Antworten")} noch nicht gelesen`,
   neverCheckedAfterUnread: "hat noch nie nachgesehen",
   lastCheckedAfterUnread: (ago) => `sah zuletzt ${ago} nach`,
-  pickupHint: "Agenten holen Antworten nur ab, wenn sie selbst nachsehen – ChatGPT z. B. erst, wenn du dort im Chat weiterschreibst.",
+  pickupHint: "Agenten holen Antworten nur ab, wenn sie selbst nachsehen – ChatGPT z. B. erst, wenn du dort im Chat weiterschreibst. Die lokale Bridge kann den ursprünglichen Chat automatisch benachrichtigen.",
   tabOpen: "Offen",
   tabLater: "Später",
   tabRunning: "Läuft",
@@ -406,6 +414,7 @@ const de = {
   staticTokenHtml: (last) => `Statischer Token &middot; ${last}`,
   disconnectConfirm: (label) => `Ja, „${label}“ trennen: Zugang widerrufen, offene Fragen zurückziehen, Status-Meldungen löschen.`,
   disconnectButton: "Trennen",
+  bridgeRemoval: "Zum Trennen das Worker-Secret BRIDGE_TOKEN_HASH löschen.",
   staticRemoval: "Wird nur über STATIC_TOKEN_HASHES entfernt (Eintrag löschen, Secret neu setzen).",
   disconnectedFlash: "Verbindung getrennt.",
   disconnectedWithdrawn: (n) => `${dePlural(n, "offene Frage wurde", "offene Fragen wurden")} zurückgezogen.`,
@@ -554,6 +563,12 @@ const en: Messages = {
   lifeDone: (head) => `Done: ${head}`,
   lifeWaitingHtml: (ago, late) =>
     `Answer waiting to be picked up &middot; answered ${ago}${late ? " &middot; the agent may not come back" : ""}`,
+  delivery: {
+    waiting: "Waiting for the original chat",
+    waking: "Notifying the chat · waiting for pickup",
+    failed: "Could not resume · check the original chat",
+    received: "Retrieved by the original chat · result pending",
+  },
   lifePickedHtml: (ago) => `Picked up, result pending &middot; agent last checked ${ago}`,
 
   jobOverdue: "overdue",
@@ -584,7 +599,7 @@ const en: Messages = {
   unreadAnswers: (n) => `${enPlural(n, "answer", "answers")} not read yet`,
   neverCheckedAfterUnread: "never checked",
   lastCheckedAfterUnread: (ago) => `last checked ${ago}`,
-  pickupHint: "Agents only pick up answers when they check themselves – ChatGPT, for example, only when you continue that chat.",
+  pickupHint: "Agents only pick up answers when they check themselves – ChatGPT, for example, only when you continue that chat. The optional local bridge can notify the original chat.",
   tabOpen: "Open",
   tabLater: "Later",
   tabRunning: "Running",
@@ -628,6 +643,7 @@ const en: Messages = {
   staticTokenHtml: (last) => `Static token &middot; ${last}`,
   disconnectConfirm: (label) => `Yes, disconnect “${label}”: revoke access, withdraw open questions, delete status reports.`,
   disconnectButton: "Disconnect",
+  bridgeRemoval: "Delete the BRIDGE_TOKEN_HASH Worker secret to disconnect.",
   staticRemoval: "Removed only via STATIC_TOKEN_HASHES (delete the entry, set the secret again).",
   disconnectedFlash: "Connection disconnected.",
   disconnectedWithdrawn: (n) => `${enPlural(n, "open question was", "open questions were")} withdrawn.`,

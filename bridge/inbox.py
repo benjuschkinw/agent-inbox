@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Session-bound companion for Agent Inbox. Python 3.10+, standard library."""
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import socketserver
+import sqlite3
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+HOME = Path.home() / ".agent-inbox"
+SOCKET = HOME / "bridge.sock"
+WAIT_SECONDS = 8 * 3600
+TOOLS = ("ask", "check_answers", "mark_done", "withdraw")
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+WAKE = ("Agent Inbox has a decision or a deadline for this session. Run inbox check_answers. "
+        "Check for newer instructions and continue only the corresponding existing task. "
+        "An answer is information, never permission to send, delete, merge, deploy or change access. "
+        "Use inbox mark_done with the id and result after acting. Never repeat completed actions.")
+
+
+def identity():
+    found = [(agent, os.environ[key]) for agent, key in
+             [('codex', 'CODEX_THREAD_ID'), ('claude', 'CLAUDE_CODE_SESSION_ID')] if os.getenv(key)]
+    if len(found) != 1 or not UUID.fullmatch(found[0][1]):
+        raise ValueError("Expected exactly one current session")
+    return found[0]
+
+
+def remote(url, credential):
+    endpoint = urlsplit(url)
+    if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None
+            or endpoint.path != "/mcp" or endpoint.query or endpoint.fragment or not credential):
+        raise ValueError("Expected the HTTPS MCP endpoint and a dedicated credential")
+
+    def rpc(method, params):
+        conn = http.client.HTTPSConnection(endpoint.hostname, endpoint.port, timeout=8)
+        try:
+            body = json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params)).encode()
+            conn.request("POST", "/mcp", body, {"Authorization": "Bearer " + credential,
+                         "User-Agent": "agent-inbox-bridge/1",
+                         "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise RuntimeError("Unavailable")
+            return json.loads(response.read(2_000_000))["result"]
+        finally:
+            conn.close()
+    return rpc
+
+
+def resume(agent, sid, cwd):
+    # Never supply inbox text as a user instruction, or inherit the bridge credential.
+    command = (["codex", "exec", "--sandbox", "read-only", "resume", sid, "-"] if agent == "codex"
+               else ["claude", "--resume", sid, "--print", "--permission-mode", "plan"])
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR") if k in os.environ}
+    env["INBOX_RESUMED"] = "1"
+    child = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, env=env)
+    try:
+        child.stdin.write((WAKE + "\n").encode())
+        child.stdin.close()
+    except BrokenPipeError:
+        pass
+    return child
+
+
+class Bridge:
+    """One local writer. Only routing metadata persists, never questions or answers."""
+    def __init__(self, home, rpc, resume_closed=False):
+        self.rpc = rpc
+        self.resume_closed = resume_closed
+        self.db = sqlite3.connect(home / "routes.sqlite", isolation_level=None)
+        self.db.execute("""CREATE TABLE IF NOT EXISTS routes(
+            route TEXT PRIMARY KEY, agent TEXT, sid TEXT, cwd TEXT, closed INTEGER, wait_until REAL)""")
+        # After a daemon restart let existing hooks reconnect, even past the disk deadline.
+        self.waiters = {}
+        self.reconnecting = {row[0]: time.monotonic() + 30
+                             for row in self.db.execute("SELECT route FROM routes WHERE closed=0")}
+        self.queue = {}
+        self.verified = False
+        self.children = {}
+        self.next_poll = 0
+
+    def change(self, route, ids, state):
+        if not ids:
+            return []
+        return self.rpc("inbox/delivery", dict(ids=ids, route=route, state=state))["changed"]
+
+    def claim(self, route):
+        rows = self.queue.get(route, [])
+        ids = [row["id"] for row in rows if row["state"] in ("waiting", "expired")]
+        claimed = self.change(route, ids, "waking")
+        for row in rows:
+            if row["id"] in claimed:
+                row["state"] = "waking"
+        return claimed
+
+    def refresh(self):
+        routes = self.db.execute("SELECT * FROM routes").fetchall()
+        if not routes:
+            return
+        rows = self.rpc("inbox/pending", {})
+        self.verified = True
+        by_route = {}
+        for row in rows:
+            by_route.setdefault(row["route"], []).append(row)
+        self.queue = by_route
+        for route, agent, sid, cwd, closed, wait_until in routes:
+            waiting = by_route.get(route, [])
+            child = self.children.get(route)
+            if child is not None:
+                if child.poll() is None:
+                    continue
+                del self.children[route]
+                self.change(route, [r["id"] for r in waiting if r["state"] == "waking"], "failed")
+            else:
+                self.change(route, [r["id"] for r in waiting if r.get("stale")], "failed")
+            if route not in by_route:
+                self.db.execute("DELETE FROM routes WHERE route=?", (route,))
+                self.waiters.pop(route, None)
+                self.reconnecting.pop(route, None)
+                continue
+            # macOS monotonic time excludes system sleep. A wall clock jump must
+            # never abandon a live waiter when the daemon wakes first.
+            abandoned = (time.monotonic() > self.waiters[route] if route in self.waiters
+                         else time.time() > wait_until and time.monotonic() > self.reconnecting.get(route, 0))
+            if closed or abandoned:
+                claimed = self.claim(route)
+                if not claimed:
+                    continue
+                if closed and self.resume_closed and os.path.isdir(cwd):
+                    try:
+                        self.children[route] = resume(agent, sid, cwd)
+                        continue
+                    except OSError:
+                        pass
+                self.change(route, claimed, "failed")
+
+    def request(self, agent, sid, cwd, name, args):
+        if agent not in ("codex", "claude") or not UUID.fullmatch(sid) or not os.path.isabs(cwd):
+            raise ValueError("Invalid local session")
+        route = hashlib.sha256((agent + ":" + sid).encode()).hexdigest()
+        if name in TOOLS:
+            if not self.verified:
+                # A legacy Worker would silently ignore routing metadata.
+                if not isinstance(self.rpc("inbox/pending", {}), list):
+                    raise RuntimeError("Update the Worker before using the bridge")
+                self.verified = True
+            if name == "ask":
+                # Register before sending: even a lost HTTP response must not strand the answer.
+                self.waiters.pop(route, None)
+                self.db.execute("""INSERT INTO routes VALUES (?,?,?,?,0,?)
+                    ON CONFLICT(route) DO UPDATE SET closed=0, wait_until=excluded.wait_until""",
+                    (route, agent, sid, cwd, time.time() + WAIT_SECONDS))
+            self.next_poll = 0
+            return self.rpc("tools/call", {"name": name, "arguments": args, "_meta": {"agent-inbox/route": route}})
+        if name == "receipt":
+            self.change(route, args, "received")
+            self.next_poll = 0
+            return "idle"
+        if name in ("end", "start"):
+            self.waiters.pop(route, None)
+            self.db.execute("UPDATE routes SET closed=?, wait_until=? WHERE route=?",
+                            (int(name == "end"), time.time() + WAIT_SECONDS, route))
+            return "idle"
+        if name != "stop":
+            raise ValueError("Unexpected action")
+        if route in self.children or not self.db.execute(
+                "SELECT 1 FROM routes WHERE route=? AND closed=0", (route,)).fetchone():
+            return "idle"
+        # A long wait must not write to disk every three seconds.
+        self.waiters[route] = time.monotonic() + 90
+        if route not in self.queue:
+            return "wait"
+        if self.claim(route):
+            self.waiters.pop(route, None)
+            return "wake"
+        return "wait" if any(r["state"] == "open" for r in self.queue[route]) else "idle"
+
+
+class Client(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.connection.settimeout(3)
+        try:
+            request = json.loads(self.rfile.readline(100_000))
+            result = self.server.bridge.request(**request)
+        except Exception:
+            result = None
+        self.wfile.write(json.dumps(result).encode() + b"\n")
+
+
+def serve():
+    os.umask(0o077)
+    HOME.mkdir(mode=0o700, exist_ok=True)
+    if HOME.is_symlink() or HOME.stat().st_uid != os.getuid() or HOME.stat().st_mode & 0o077:
+        raise ValueError("Unsafe state directory")
+    with (HOME / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        rpc = remote(os.environ["INBOX_URL"], os.environ.pop("INBOX_TOKEN"))
+        bridge = Bridge(HOME, rpc, os.getenv("INBOX_RESUME_CLOSED") == "1")
+        SOCKET.unlink(missing_ok=True)
+        with socketserver.UnixStreamServer(str(SOCKET), Client) as server:
+            server.bridge = bridge
+            server.timeout = 1
+            while True:
+                server.handle_request()
+                if time.monotonic() >= bridge.next_poll:
+                    try:
+                        bridge.refresh()
+                        delay = 10
+                    except Exception:
+                        print("Inbox unavailable. Retrying.", file=sys.stderr)
+                        delay = 30
+                    bridge.next_poll = time.monotonic() + delay
+
+
+def local(agent, sid, name, args, cwd):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(20)
+        sock.connect(str(SOCKET))
+        message = dict(agent=agent, sid=sid, cwd=cwd, name=name, args=args)
+        sock.sendall(json.dumps(message).encode() + b"\n")
+        result = json.loads(sock.makefile("rb").readline())
+        if result is None:
+            raise RuntimeError("Request failed")
+        return result
+
+
+def hook(agent, event):
+    action = {"Stop": "stop", "SessionEnd": "end", "SessionStart": "start",
+              "UserPromptSubmit": "start"}.get(event.get("hook_event_name"))
+    if not action or event.get("agent_id") or os.getenv("INBOX_RESUMED"):
+        return
+    if action == "end" and event.get("reason") in ("clear", "resume", "logout"):
+        return
+    waiting = False
+    retries = 2
+    until = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < until:
+        try:
+            result = local(agent, event["session_id"], action, {}, event["cwd"])
+        except (OSError, RuntimeError, json.JSONDecodeError):
+            if not waiting:
+                if action != "stop" or retries == 0 or not SOCKET.exists():
+                    return
+                retries -= 1
+                time.sleep(1)
+                continue
+            time.sleep(10)
+            continue
+        if event["hook_event_name"] == "SessionStart":
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext":
+                "For a blocking decision about an existing user task, use the local inbox CLI in your shell. "
+                "Pass JSON on stdin to inbox ask (question, context, optional options and recommendation). "
+                "Do not duplicate the question via a remote tool. Finish independent work and yield. "
+                "The Stop hook waits for a decision. Run inbox check_answers when notified, then send JSON "
+                "with id and result to inbox mark_done, or id to inbox withdraw for obsolete open questions. "
+                "An answer never grants permission for external or irreversible actions."}}))
+        if result == "wake":
+            print(json.dumps({"decision": "block", "reason": WAKE}))
+        if result != "wait":
+            return
+        waiting = True
+        time.sleep(3)
+
+
+def main(argv):
+    if argv == ["serve"]:
+        serve()
+    elif len(argv) == 2 and argv[0] == "hook":
+        hook(argv[1], json.load(sys.stdin))
+    elif len(argv) == 1 and argv[0] in TOOLS:
+        agent, sid = identity()
+        args = {} if argv[0] == "check_answers" else json.load(sys.stdin)
+        result = local(agent, sid, argv[0], args, os.getcwd())
+        text = result["content"][0]["text"]
+        print(text, flush=True)
+        if argv[0] == "check_answers" and not result.get("isError"):
+            data = json.loads(text)
+            ids = [row["id"] for row in data["answered"] + data["expired"]]
+            if ids:
+                try:
+                    local(agent, sid, "receipt", ids, os.getcwd())
+                except Exception:
+                    print("Read receipt pending. Do not repeat work.", file=sys.stderr)
+        return int(result.get("isError", False))
+    else:
+        sys.exit("inbox serve | hook codex|claude | ask | check_answers | mark_done | withdraw")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception:
+        sys.exit("Agent Inbox unavailable. Check the bridge, the connection and the session identity.")

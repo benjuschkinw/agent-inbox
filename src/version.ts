@@ -31,6 +31,10 @@ export const DEADLINE_SOON_MS = 24 * 3_600_000;
 /** An answer that waited this long for pickup gets an attention look in the history (ui.ts); crossing it refreshes the page. */
 export const ANSWER_WAITING_ATTENTION_MS = 24 * 3_600_000;
 
+// A connection-wide poll says nothing about a specific originating session.
+export const unreadSql = `(i.delivery IN ('waiting','waking','failed') OR
+  (i.route IS NULL AND (p.last_check_at IS NULL OR i.answered_at > p.last_check_at)))`;
+
 type Aggregate = Record<string, number | null>;
 
 /**
@@ -74,12 +78,14 @@ export async function dashboardVersion(env: Env, now = Date.now()): Promise<stri
     // Unread answers per agent row ("1 answer not read yet") and the history lifecycle line (waiting / picked up): moves when an answer arrives or an agent reads it; w counts those waiting past the attention threshold (clock only).
     env.DB.prepare(
       `SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(i.connection_id)), 0) AS l,
-              COALESCE(SUM(i.answered_at <= ?1), 0) AS w FROM items i
+              COALESCE(SUM(i.answered_at <= ?1), 0) AS w,
+              SUM(i.delivery = 'waking') AS waking, SUM(i.delivery = 'failed') AS failed FROM items i
        LEFT JOIN connection_pickups p ON p.connection_id = i.connection_id
-       WHERE i.status = 'answered' AND (p.last_check_at IS NULL OR i.answered_at > p.last_check_at)`,
-    ).bind(now - ANSWER_WAITING_ATTENTION_MS),
+       WHERE (i.status = 'answered' OR (i.status = 'open' AND i.route IS NOT NULL AND i.deadline_at <= ?2))
+         AND ${unreadSql}`,
+    ).bind(now - ANSWER_WAITING_ATTENTION_MS, now),
   ]);
-  const statics = [...staticLabels(env.STATIC_TOKEN_HASHES)].sort().join(",");
+  const statics = [...staticLabels(env)].sort().join(",");
   const digest = await sha256Hex(JSON.stringify([...results.map((r) => r.results[0] ?? {}), statics]));
   return digest.slice(0, 16);
 }

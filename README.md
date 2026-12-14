@@ -2,13 +2,15 @@
 
 **Your AI agents ask. You answer from your phone.**
 
-When Claude Code, Codex, ChatGPT or any other MCP client is blocked on a decision only you can make, it calls `ask`.
-You get a push notification, answer in a phone-first inbox (one tap on a suggested option, free text, or voice), and
-the agent picks up your answer and carries on.
+An agent asks a question. You get a push notification, choose an option or answer by text or voice, and tap Send.
+With the optional [local bridge](bridge/README.md), a waiting Codex or Claude Code chat can continue automatically.
+Other clients pick up the answer the next time they call `check_answers`.
 
-https://github.com/user-attachments/assets/fbc5f039-5998-4957-9e4c-c9fac909ef7c
+[![A phone answer goes back to the original Codex chat](launch/out/launch.gif)](launch/out/launch-16x9.mp4)
 
-<p align="center"><sub>The 35-second launch video: agents in Claude Code, Codex and ChatGPT (among them a Dot and a scheduled task) wait on decisions overnight, their questions land in one inbox, a push arrives on the phone, codex's question with a 09:00 deadline is answered with one tap on the recommended option, and the agent carries on. Then: what needs you and what runs without you, voice answers, J/K. Download: <a href="launch/out/launch-16x9.mp4">16:9</a> · <a href="launch/out/launch-9x16.mp4">9:16</a>. Phone screens are the real UI with demo data; <a href="https://benjuschkinw.github.io/agent-inbox/">try the demo</a> yourself.</sub></p>
+[Watch the 35-second trailer](launch/out/launch-16x9.mp4) · [Vertical video](launch/out/launch-9x16.mp4) · [Try the demo](https://benjuschkinw.github.io/agent-inbox/)
+
+The trailer shows a local bridge session choosing which flaky test to fix first. Phone screens use the real UI with sample data. The terminal is illustrative.
 
 **Works with** Claude Code · Codex · ChatGPT (including scheduled tasks and Dots) · any MCP client that supports remote
 servers with OAuth, or a static token.
@@ -18,8 +20,7 @@ servers with OAuth, or a static token.
 The real inbox with sample questions, in your browser — no account, no Cloudflare, nothing to install
 ([auf Deutsch](https://benjuschkinw.github.io/agent-inbox/de/)). It is a static page built from the same renderer as
 the app (`npm run demo`): answering, parking and removing happen in the page itself, nothing is sent anywhere, nothing
-is stored, and a reload brings the sample data back. Push notifications and voice input need your own deployment, so
-the demo does not show them.
+is stored, and a reload brings the sample data back. Push notifications and voice input need your own deployment. The History tab includes a sample bridge receipt. The demo never contacts a real agent.
 
 [Quickstart](#quickstart) · [How it works](#how-it-works) · [Connecting agents](#connecting-agents) · [Security](SECURITY.md)
 
@@ -68,6 +69,9 @@ sequenceDiagram
     A->>W: ask (question, context, options, recommendation)
     W-->>P: Web Push "codex is asking you"
     P->>W: answer: tap an option, type or speak (behind Cloudflare Access)
+    opt Local bridge for Codex or Claude Code
+        Note over A,W: The waiting session is notified and checks its own answers
+    end
     A->>W: check_answers
     W-->>A: your answer
     A->>W: mark_done
@@ -183,6 +187,7 @@ Nothing deployment-specific is committed. Set these as Worker secrets (`wrangler
 | `ACCESS_TEAM_DOMAIN` | `<team>.cloudflareaccess.com` |
 | `ACCESS_AUD` | Audience tag of the Access application |
 | `ACCESS_ALLOWED_EMAILS` | Exact e-mail addresses, comma/space separated. Empty = nobody (fail closed). |
+| `BRIDGE_TOKEN_HASH` | Optional SHA-256 hex of the local device token. Reserves `inbox-bridge`. Delete this secret to disconnect. Invalid or conflicting entries disable all static tokens. |
 | `STATIC_TOKEN_HASHES` | Optional JSON `{"label":"<sha256 hex of token>"}` for CLI agents. Invalid, short, placeholder or duplicate entries disable **all** static tokens. |
 | `MCP_ALLOWED_ORIGINS` | Optional. If set, `/mcp` requests with another `Origin` header get 403. |
 | `VAPID_PUBLIC_KEY` | Optional (Web Push). base64url of the raw 65-byte P-256 public key. |
@@ -374,13 +379,13 @@ Agents report long-running or recurring work themselves, so you see what runs in
 | `tag` (max 60) | short label, e.g. "Acme · Intro call" |
 | `urgent` (boolean) | only for real time pressure: sorts first, labelled "Urgent", push title "Urgent: ..." (still no question text) |
 
-Identical re-asks stay idempotent. An `ask` without the new fields keeps the fingerprint it had before, so open items
+Identical re-asks stay idempotent within a connection and, for local bridge calls, within a session. An `ask` without the new fields keeps the fingerprint it had before, so open items
 created earlier still deduplicate; any new field makes a different question.
 
 `/inbox` is one page with tabs (all four panels are in the page, so switching is instant; `?tab=offen|spaeter|laeuft|verlauf`; the URL keys are German in both languages, counts
 in each tab) and a dashboard header: a KPI strip (Open, Urgent, Later) and one row per connected agent with its open count
 and "last checked for answers X ago" plus a highlighted "N answers not read yet" when answers were given after its last check (the last `check_answers` call of that connection, kept in `connection_pickups`; rows unused
-for 90 days are purged by the daily Cron Trigger). Agents with nothing open are listed too, greyed out with 0, so you can
+for 90 days are purged by the daily Cron Trigger). Bridge questions instead use a receipt for each answer. A different chat checking in cannot clear them. Agents with nothing open are listed too, greyed out with 0, so you can
 see at a glance which agents are connected at all (the list is bounded: idle rows come from at most 200 OAuth connections
 plus the static-token connections, and once 200 agents have open (not parked) questions, idle ones are left out rather than shown
 with a possibly wrong 0). Each question card shows a dot next to the agent label

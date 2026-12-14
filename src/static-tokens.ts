@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import { parseStaticTokens } from "./config";
+import { configuredTokens } from "./config";
 import { sha256Hex, timingSafeEqualStr } from "./util";
 
 /**
@@ -11,10 +11,10 @@ import { sha256Hex, timingSafeEqualStr } from "./util";
  *   request without any secret material.
  */
 export async function resolveStaticToken(env: Env, token: string): Promise<string | null> {
-  const config = parseStaticTokens(env.STATIC_TOKEN_HASHES);
+  const config = configuredTokens(env);
   if (config.status === "disabled") return null;
   if (config.status === "invalid") {
-    console.error(`static tokens disabled: invalid STATIC_TOKEN_HASHES (${config.reason})`);
+    console.error(`static tokens disabled: invalid static configuration (${config.reason})`);
     return null;
   }
   if (token.length < 16 || token.length > 512) return null;

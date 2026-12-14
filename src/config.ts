@@ -92,6 +92,22 @@ function parseStaticTokensUncached(raw: string): StaticTokenConfig {
   return { status: "ok", entries };
 }
 
+export const BRIDGE_LABEL = "inbox-bridge";
+type StaticBindings = Pick<Env, "STATIC_TOKEN_HASHES" | "BRIDGE_TOKEN_HASH">;
+
+/** Add a device without reading or replacing an existing secret map. Never alias two connections. */
+export function configuredTokens(env: StaticBindings): StaticTokenConfig {
+  const base = parseStaticTokens(env.STATIC_TOKEN_HASHES);
+  const hash = env.BRIDGE_TOKEN_HASH;
+  if (hash === undefined || base.status === "invalid") return base;
+  const entries = base.status === "ok" ? base.entries : [];
+  if (!HASH_PATTERN.test(hash) || /^0+$/.test(hash) ||
+      entries.some(e => e.hash === hash || e.label === BRIDGE_LABEL)) {
+    return { status: "invalid", reason: "invalid or conflicting bridge binding" };
+  }
+  return { status: "ok", entries: [...entries, { label: BRIDGE_LABEL, hash }] };
+}
+
 export interface VapidConfig {
   /** base64url raw uncompressed public key (65 bytes), as sent in `k=` and as applicationServerKey. */
   publicKey: string;
@@ -129,8 +145,10 @@ export function parseVapid(env: Pick<Env, "VAPID_PUBLIC_KEY" | "VAPID_PRIVATE_KE
  * Labels named in STATIC_TOKEN_HASHES, best effort (also when the config is invalid, so a label
  * that would collide once the config is repaired is refused at consent time as well).
  */
-export function staticLabels(raw: string | undefined): Set<string> {
+export function staticLabels(env: StaticBindings): Set<string> {
   const labels = new Set<string>();
+  if (env.BRIDGE_TOKEN_HASH !== undefined) labels.add(BRIDGE_LABEL);
+  const raw = env.STATIC_TOKEN_HASHES;
   if (!raw) return labels;
   try {
     const value: unknown = JSON.parse(raw);

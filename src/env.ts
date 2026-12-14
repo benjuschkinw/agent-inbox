@@ -26,6 +26,8 @@ export interface Env {
   ACCESS_ALLOWED_EMAILS?: string;
   /** JSON object: connection label -> lowercase hex SHA-256 of a static bearer token. Optional. */
   STATIC_TOKEN_HASHES?: string;
+  /** Optional, independently provisioned SHA-256 for the local bridge. */
+  BRIDGE_TOKEN_HASH?: string;
   /** Optional comma-separated allow-list for the `Origin` header on /mcp. */
   MCP_ALLOWED_ORIGINS?: string;
   /** Web Push (VAPID). All three must be valid, otherwise push is disabled. Public key: base64url raw 65-byte P-256 point. */
