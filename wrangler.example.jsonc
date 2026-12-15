@@ -18,6 +18,8 @@
   "observability": { "enabled": true },
   // Language of the human-facing UI and push texts: "en" (default) or "de"
   "vars": { "UI_LANG": "en" },
+  // Optional ChatGPT/Dot notifications: set MCP_EVENTS to "openai" inside vars
+  // and add "*/15 * * * *" to the crons below for retries (see README).
   // Cron Triggers (UTC):
   //   "17 3 * * *" retention (purges done/withdrawn items older than 90 days), one cheap run per day.
   //   "0 6" + "0 7"  daily reminder about waiting questions. 08:00 Europe/Berlin is 06:00 UTC in

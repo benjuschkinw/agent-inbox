@@ -6,6 +6,8 @@ import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
  */
 export interface Env {
   DB: D1Database;
+  /** Explicit opt-in for per-question OpenAI MCP Events on OAuth connections. */
+  MCP_EVENTS?: string;
   OAUTH_KV: KVNamespace;
   /** Workers AI binding for the voice button. Optional: without it the button is not rendered and the route answers 503. */
   AI?: Ai;

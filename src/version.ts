@@ -33,7 +33,7 @@ export const ANSWER_WAITING_ATTENTION_MS = 24 * 3_600_000;
 
 // A connection-wide poll says nothing about a specific originating session.
 export const unreadSql = `(i.delivery IN ('waiting','waking','failed') OR
-  (i.route IS NULL AND (p.last_check_at IS NULL OR i.answered_at > p.last_check_at)))`;
+  (i.route IS NULL AND i.delivery IS NULL AND (p.last_check_at IS NULL OR i.answered_at > p.last_check_at)))`;
 
 type Aggregate = Record<string, number | null>;
 

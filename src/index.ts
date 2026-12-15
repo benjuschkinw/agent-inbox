@@ -8,6 +8,7 @@ import { resolveStaticToken } from "./static-tokens";
 import { purgeOldItems, purgeStaleJobs, purgeStalePickups } from "./store";
 import { berlinHour } from "./time";
 import { readBoundedBytes, staticConnectionId } from "./util";
+import { dispatchAnswers, EVENT_CRON } from "./events";
 import { handleHuman } from "./ui";
 
 /** The two crons that may carry the daily reminder (UTC); they must match wrangler.jsonc exactly. */
@@ -125,8 +126,8 @@ function buildProvider(origin: string, registrationDb: D1Database | null): OAuth
     },
     // Everything else is the human side (/inbox, /authorize), which authenticates with Access only.
     defaultHandler: {
-      async fetch(request, env) {
-        return handleHuman(request, env);
+      async fetch(request, env, ctx) {
+        return handleHuman(request, env, promise => ctx.waitUntil(promise));
       },
     },
     authorizeEndpoint: `${origin}/authorize`,
@@ -146,7 +147,13 @@ function buildProvider(origin: string, registrationDb: D1Database | null): OAuth
     // horizon (LIFETIMES.maxGrant after the consent), so a leaked refresh token cannot be kept
     // alive forever. The token endpoint also serves RFC 7009 revocation (see README).
     refreshTokenIdleTTL: LIFETIMES.refreshIdle,
-    tokenExchangeCallback: capGrantLifetime,
+    async tokenExchangeCallback(options) {
+      const lifetime = await capGrantLifetime(options);
+      if (options.env.MCP_EVENTS !== "openai") return lifetime;
+      // Supplied by the provider, never by an MCP request. Bind events to
+      // the issuing grant so a later disconnect or revocation stops delivery.
+      return { ...lifetime, accessTokenProps: { ...options.props, inboxGrant: options.grantId } };
+    },
     // Static bearer tokens for CLI agents. The library calls this only after its own token lookup failed.
     resolveExternalToken: async ({ token, env }) => {
       const label = await resolveStaticToken(env, token);
@@ -206,15 +213,23 @@ export default {
    * 07:00 UTC only at UTC+1; the changeover happens at 01:00 UTC). The reminder clock is Europe/Berlin
    * for every deployment, whatever UI_LANG is; another time zone needs crons that match it.
    * Against a cron that is delivered twice, push.sendDailyReminder claims the Berlin day before
-   * sending. Every other schedule runs retention, so a changed or added cron keeps the daily
+   * sending. Apart from the event retry sweep, other schedules run retention, so a changed or added cron keeps the daily
    * cleanup rather than silently dropping it.
    */
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (controller.cron === EVENT_CRON) {
+      if (env.MCP_EVENTS === "openai") ctx.waitUntil(dispatchAnswers(env));
+      return;
+    }
     if (REMINDER_CRONS.has(controller.cron)) {
       const at = controller.scheduledTime;
       if (berlinHour(at) !== REMINDER_HOUR_BERLIN) return;
       ctx.waitUntil(sendDailyReminder(env, at));
       return;
+    }
+    if (env.MCP_EVENTS === "openai") {
+      ctx.waitUntil(env.DB.prepare(`DELETE FROM answer_events WHERE expires_at<=? OR
+        item_id IN (SELECT id FROM items WHERE status IN ('done','withdrawn'))`).bind(Date.now()).run());
     }
     ctx.waitUntil(
       Promise.all([purgeOldItems(env.DB), purgeStaleJobs(env.DB), purgeStalePickups(env.DB)]).then(([items, jobs, pickups]) => {

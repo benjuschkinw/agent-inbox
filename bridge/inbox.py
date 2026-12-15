@@ -17,7 +17,11 @@ from urllib.parse import urlsplit
 
 HOME = Path.home() / ".agent-inbox"
 SOCKET = HOME / "bridge.sock"
-WAIT_SECONDS = 8 * 3600
+# Only a session that never reached Stop expires after eight hours. A live
+# waiter renews a lease instead. The host owns the outer hook timeout.
+START_GRACE = 8 * 3600
+LEASE = 90
+RECONNECT = 60
 TOOLS = ("ask", "check_answers", "mark_done", "withdraw")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 WAKE = ("Agent Inbox has a decision or a deadline for this session. Run inbox check_answers. "
@@ -82,7 +86,8 @@ class Bridge:
             route TEXT PRIMARY KEY, agent TEXT, sid TEXT, cwd TEXT, closed INTEGER, wait_until REAL)""")
         # After a daemon restart let existing hooks reconnect, even past the disk deadline.
         self.waiters = {}
-        self.reconnecting = {row[0]: time.monotonic() + 30
+        self.last_tick = time.time()
+        self.reconnecting = {row[0]: time.monotonic() + RECONNECT
                              for row in self.db.execute("SELECT route FROM routes WHERE closed=0")}
         self.queue = {}
         self.verified = False
@@ -103,11 +108,29 @@ class Bridge:
                 row["state"] = "waking"
         return claimed
 
+    def tick(self):
+        # A long gap may mean sleep, a VM pause or a stalled network. Some
+        # clocks include sleep and some do not. Give registered hooks one
+        # reconnect window before calling them gone, even if polling runs first.
+        now = time.time()
+        if now - self.last_tick > LEASE:
+            grace = time.monotonic() + RECONNECT
+            for (route,) in self.db.execute("SELECT route FROM routes WHERE closed=0"):
+                if route not in self.waiters:
+                    self.reconnecting[route] = grace
+            for deadlines in (self.waiters, self.reconnecting):
+                for route, deadline in deadlines.items():
+                    deadlines[route] = max(deadline, grace)
+            self.next_poll = 0
+        self.last_tick = now
+
     def refresh(self):
         routes = self.db.execute("SELECT * FROM routes").fetchall()
         if not routes:
             return
         rows = self.rpc("inbox/pending", {})
+        # A sleep can also span the network call itself.
+        self.tick()
         self.verified = True
         by_route = {}
         for row in rows:
@@ -128,8 +151,6 @@ class Bridge:
                 self.waiters.pop(route, None)
                 self.reconnecting.pop(route, None)
                 continue
-            # macOS monotonic time excludes system sleep. A wall clock jump must
-            # never abandon a live waiter when the daemon wakes first.
             abandoned = (time.monotonic() > self.waiters[route] if route in self.waiters
                          else time.time() > wait_until and time.monotonic() > self.reconnecting.get(route, 0))
             if closed or abandoned:
@@ -159,7 +180,7 @@ class Bridge:
                 self.waiters.pop(route, None)
                 self.db.execute("""INSERT INTO routes VALUES (?,?,?,?,0,?)
                     ON CONFLICT(route) DO UPDATE SET closed=0, wait_until=excluded.wait_until""",
-                    (route, agent, sid, cwd, time.time() + WAIT_SECONDS))
+                    (route, agent, sid, cwd, time.time() + START_GRACE))
             self.next_poll = 0
             return self.rpc("tools/call", {"name": name, "arguments": args, "_meta": {"agent-inbox/route": route}})
         if name == "receipt":
@@ -168,8 +189,9 @@ class Bridge:
             return "idle"
         if name in ("end", "start"):
             self.waiters.pop(route, None)
+            self.reconnecting.pop(route, None)
             self.db.execute("UPDATE routes SET closed=?, wait_until=? WHERE route=?",
-                            (int(name == "end"), time.time() + WAIT_SECONDS, route))
+                            (int(name == "end"), time.time() + START_GRACE, route))
             return "idle"
         if name != "stop":
             raise ValueError("Unexpected action")
@@ -177,7 +199,7 @@ class Bridge:
                 "SELECT 1 FROM routes WHERE route=? AND closed=0", (route,)).fetchone():
             return "idle"
         # A long wait must not write to disk every three seconds.
-        self.waiters[route] = time.monotonic() + 90
+        self.waiters[route] = time.monotonic() + LEASE
         if route not in self.queue:
             return "wait"
         if self.claim(route):
@@ -212,6 +234,7 @@ def serve():
             server.timeout = 1
             while True:
                 server.handle_request()
+                bridge.tick()
                 if time.monotonic() >= bridge.next_poll:
                     try:
                         bridge.refresh()
@@ -243,13 +266,14 @@ def hook(agent, event):
         return
     waiting = False
     retries = 2
-    until = time.monotonic() + WAIT_SECONDS
-    while time.monotonic() < until:
+    # No internal eight-hour cutoff. The host cancels this process when
+    # the turn is interrupted, the client exits, or its hook timeout expires.
+    while True:
         try:
             result = local(agent, event["session_id"], action, {}, event["cwd"])
         except (OSError, RuntimeError, json.JSONDecodeError):
             if not waiting:
-                if action != "stop" or retries == 0 or not SOCKET.exists():
+                if action != "stop" or retries == 0:
                     return
                 retries -= 1
                 time.sleep(1)

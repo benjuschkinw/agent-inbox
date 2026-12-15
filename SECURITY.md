@@ -41,3 +41,22 @@ issue. Include the affected path or tool, steps to reproduce and the impact you 
   a page can only reach `/mcp` with a token it already holds, and reflection gives it nothing it could not do with a
   direct request. Set `MCP_ALLOWED_ORIGINS` if you want `/mcp` to refuse browser requests from other origins anyway.
 - The workers.dev hostname keeps Cloudflare's Browser Integrity Check on; it cannot be turned off there.
+
+## Cloud answer events
+
+Event delivery is opt-in. OAuth connections can subscribe only to their own ordinary questions.
+A static token cannot register callbacks. The original consent, grant, question and expiry are
+checked before dispatch. Disconnecting removes the connection and its subscriptions. Cloudflare KV
+can take time to propagate token changes. Requests already in flight cannot be recalled.
+
+Only HTTPS callbacks on `chatgpt.com`, `openai.com` and their subdomains are accepted. Keep the
+Worker's public-only fetch policy enabled. The Worker rejects redirects, requires a signed
+challenge exchange and signs each event. No question text, answer, token or local session ID
+is sent in the event. The receiving chat reads the answer separately using its OAuth connection.
+Multiple chats on the same connection share its permissions. A question ID is a filter, not an
+additional authorization boundary.
+
+D1 holds subscription and retry metadata. Callback URLs and provider-issued signing secrets are
+short-lived protocol state in the existing OAuth KV binding under separate random keys. They expire
+with the subscription (five-minute minimum, seven-day maximum per renewal). Restrict administrator
+access to both stores. Never log webhook requests, responses or connector credentials.
