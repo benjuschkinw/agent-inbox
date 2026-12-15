@@ -1,8 +1,8 @@
 # Continue the chat that asked
 
 This optional companion is for a trusted, single-user Mac running Codex or Claude Code. The existing remote
-MCP connection still works independently. Only questions sent via **`inbox ask`** use this path. ChatGPT,
-Dots, scheduled agents and ordinary MCP calls still need to check for answers themselves.
+MCP connection still works independently. Only questions sent via **`inbox ask`** use this path. For ChatGPT and Dots see [cloud events](../README.md#chatgpt-and-dots).
+Ordinary remote MCP calls do not use the local hooks.
 
 ## What happens
 
@@ -13,7 +13,9 @@ Dots, scheduled agents and ordinary MCP calls still need to check for answers th
 2. While there are outstanding routes the daemon polls `inbox/pending` about every ten seconds. One
    request covers all sessions. The response carries only IDs and states. No model is called to poll.
    A network outage leaves questions in the database. While the Mac sleeps, delivery waits.
-3. At the end of the turn, the synchronous Stop hook waits up to eight hours for outstanding questions.
+3. At the end of the turn, the synchronous Stop hook waits while questions remain open. It renews
+   its local registration every three seconds, including after the first eight hours. No model polls.
+   After a long pause the daemon allows a minute for hooks to reconnect before evaluating lost waiters.
    The chat may look busy. Other chats are independent. When answers arrive, the daemon atomically claims
    the ready questions in that session. The hook returns a fixed continuation asking the same chat to run
    `inbox check_answers`. It never inserts your answer into a command or a new user prompt.
@@ -26,7 +28,7 @@ Dots, scheduled agents and ordinary MCP calls still need to check for answers th
 
 ## Setup
 
-Apply the D1 migrations through `0009_delivery.sql` before updating the Worker. Use a new static connection
+Apply the D1 migrations through `0010_answer_events.sql` before updating the Worker. Use a new static connection
 for this daemon only, following the [static token instructions](../README.md#configuration).
 To leave existing connections untouched, choose an unused `inbox-bridge` label and set the separate
 `BRIDGE_TOKEN_HASH` Worker secret to the lowercase SHA-256 hex of a newly generated token. Do not
@@ -70,10 +72,31 @@ disabled. If the client cannot access the socket, keep using the normal remote w
   "hooks": {
     "SessionStart": [{"hooks":[{"type":"command","command":"~/.local/bin/inbox hook codex","timeout":5}]}],
     "UserPromptSubmit": [{"hooks":[{"type":"command","command":"~/.local/bin/inbox hook codex","timeout":5}]}],
-    "Stop": [{"hooks":[{"type":"command","command":"~/.local/bin/inbox hook codex","timeout":29100}]}],
+    "Stop": [{"hooks":[{"type":"command","command":"~/.local/bin/inbox hook codex","timeout":1814400}]}],
     "SessionEnd": [{"hooks":[{"type":"command","command":"~/.local/bin/inbox hook codex","timeout":3}]}]
   }
 }
+```
+
+**Upgrading from 0.2.0.** Replace the client and restart the daemon. Update the Stop timeout
+in both clients and review the changed hook in Codex with `/hooks`. Start a new session to pick
+up the change. The example sets a host limit of 1,814,400 seconds (21 days), below the range
+where millisecond timers overflow. The bridge has no eight-hour cutoff for a waiting hook.
+The initial eight-hour grace still detects a session that never reached Stop. Closing the app,
+interrupting the turn, a client-specific timeout or restarting the Mac can end the waiter.
+Sleep alone needs no new chat. The Mac must wake, regain connectivity and still have the original
+session running. A deadline can expire while it sleeps.
+
+**Command permissions.** Use the absolute path to the installed client for `ask`, `check_answers`
+and `mark_done`. Verify with a disposable question in a new chat. If the shell needs approval,
+limit permissions to those commands and the literal formatter used to pipe JSON. Review each
+side of the pipeline. Keep the usual approval policy for everything else. For example, on macOS
+replace `/absolute/path/inbox` in the following commands with your own trusted executable.
+
+```sh
+/usr/bin/printf '%s' '{"question":"Which draft?","context":"Choose a test draft.","options":["Blue","Green"]}' | /absolute/path/inbox ask
+/absolute/path/inbox check_answers
+/usr/bin/printf '%s' '{"id":"<returned-id>","result":"Selected the blue draft."}' | /absolute/path/inbox mark_done
 ```
 
 **Closed sessions** stay closed by default. Optional `INBOX_RESUME_CLOSED=1` on the daemon enables a
@@ -88,11 +111,5 @@ recent chat. It does not grant permission to send, merge, delete or deploy.
 ## Local verification
 
 Run `python3 -B -m unittest discover -s bridge` and `npm test` from the repository root.
-A minimal question from an agent shell is:
-
-```sh
-printf '%s\n' '{"question":"Which test should I fix first?","context":"Two tests are flaky.","options":["Checkout","Search"]}' | inbox ask
-```
-
-After retrieval use `inbox mark_done` with a JSON object containing `id` and `result` on stdin.
+Test with two chats, answer them differently and check the matching results in History.
 Use `inbox withdraw` with `id` for an obsolete open question. Never put secrets into questions or answers.

@@ -1,3 +1,4 @@
+import { dispatchAnswers } from "./events";
 import { AuthorizationError, CimdFetchError } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "./env";
 import { verifyAccess, type AccessResult } from "./access";
@@ -74,15 +75,16 @@ function formString(form: FormData, key: string): string | null {
   return typeof value === "string" ? value : null;
 }
 
-export async function handleHuman(request: Request, env: Env): Promise<Response> {
-  const response = await routeHuman(request, env);
+type WaitUntil = (task: Promise<unknown>) => void;
+export async function handleHuman(request: Request, env: Env, waitUntil: WaitUntil): Promise<Response> {
+  const response = await routeHuman(request, env, waitUntil);
   // The consent page is opened by OAuth connectors, possibly as a popup that relies on window.opener;
   // "same-origin" would sever it. Everywhere else the strict COOP from securityHeaders stays.
   if (new URL(request.url).pathname === "/authorize") response.headers.set("Cross-Origin-Opener-Policy", "unsafe-none");
   return response;
 }
 
-async function routeHuman(request: Request, env: Env): Promise<Response> {
+async function routeHuman(request: Request, env: Env, waitUntil: WaitUntil): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   const lang = langOf(env);
@@ -105,7 +107,7 @@ async function routeHuman(request: Request, env: Env): Promise<Response> {
     return request.method === "GET" ? renderInbox(request, env, access.email, url) : errorPage(lang, 405, m.methodNotAllowed);
   }
   if (path === "/inbox/answers") {
-    return request.method === "POST" ? postAnswers(request, env) : errorPage(lang, 405, m.methodNotAllowed);
+    return request.method === "POST" ? postAnswers(request, env, waitUntil) : errorPage(lang, 405, m.methodNotAllowed);
   }
   if (path === "/inbox/connections") {
     return request.method === "GET" ? renderConnections(request, env, url) : errorPage(lang, 405, m.methodNotAllowed);
@@ -219,7 +221,7 @@ function lifecycleLine(m: Messages, item: Item, now: number, pickups: ReadonlyMa
   }
   if (item.delivery && (item.status === "answered" || isExpired(item, now))) {
     const tone = item.delivery === "failed" ? "late" : item.delivery === "received" ? "picked" : "wait";
-    return `<p class="life life-${tone}">${esc(m.delivery[item.delivery])}</p>\n`;
+    return `<p class="life life-${tone}">${esc(item.singlePickup ? m.singlePickup : m.delivery[item.delivery])}</p>\n`;
   }
   if (item.status !== "answered" || item.answeredAt === null) return "";
   const checked = pickups.get(item.connectionId);
@@ -740,7 +742,7 @@ function collectEntries(form: FormData): BulkEntry[] {
  * conditional UPDATE (open -> answered): answers are immutable, and a question that was answered or withdrawn in the
  * meantime is only reported.
  */
-async function postAnswers(request: Request, env: Env): Promise<Response> {
+async function postAnswers(request: Request, env: Env, waitUntil: WaitUntil): Promise<Response> {
   const lang = langOf(env);
   const m = messagesFor(lang);
   const parsed = await readForm(request, LIMITS.maxBulkFormBytes);
@@ -801,6 +803,7 @@ async function postAnswers(request: Request, env: Env): Promise<Response> {
       else tally.dup++;
     }
   }
+  if (tally.ans && env.MCP_EVENTS === "openai") waitUntil(dispatchAnswers(env));
   const query = new URLSearchParams({ tab: parseTab(formString(form, "tab")) });
   for (const [key, value] of Object.entries(tally)) if (value > 0) query.set(key, String(value));
   return redirect(`/inbox?${query}`);

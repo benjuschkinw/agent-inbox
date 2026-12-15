@@ -90,6 +90,7 @@ class BridgeTest(unittest.TestCase):
     def test_missing_stop_hook_becomes_visible_and_does_not_spawn(self):
         self.call(self.a)
         self.rows[0].update(state='waiting')
+        self.bridge.last_tick = 10**11  # daemon ran normally, no sleep gap
         with patch.object(inbox.time, 'time', return_value=10**11), patch.object(inbox, 'resume') as launch:
             self.bridge.refresh()
             launch.assert_not_called()
@@ -139,3 +140,72 @@ class BridgeTest(unittest.TestCase):
                 inbox.identity()
         with patch.dict(os.environ,{'CLAUDE_CODE_SESSION_ID':self.a},clear=True):
             self.assertEqual(inbox.identity(),('claude',self.a))
+
+    def test_waiter_survives_eight_hours_and_sleep_on_both_clock_types(self):
+        for elapsed in (2, 36 * 3600):
+            with self.subTest(elapsed=elapsed):
+                sid = str(uuid4())
+                self.call(sid)
+                self.bridge.refresh()
+                self.assertEqual(self.call(sid, 'stop'), 'wait')
+                self.rows[-1].update(state='waiting')
+                self.bridge.last_tick = inbox.time.time()
+                later = inbox.time.monotonic() + elapsed
+                with patch.object(inbox.time, 'time', return_value=10**11), \
+                     patch.object(inbox.time, 'monotonic', return_value=later), \
+                     patch.object(inbox, 'resume') as launch:
+                    self.bridge.tick()
+                    self.bridge.refresh()
+                    self.assertEqual(self.call(sid, 'stop'), 'wake')
+                    self.assertEqual(self.call(sid, 'stop'), 'idle')
+                    launch.assert_not_called()
+
+    def test_sleep_during_poll_before_first_stop(self):
+        self.call(self.a)
+        self.rows[0].update(state='waiting')
+        with patch.object(inbox.time, 'time', return_value=10**11):
+            self.bridge.refresh()
+            self.assertEqual(self.call(self.a, 'stop'), 'wake')
+            self.assertEqual(self.call(self.a, 'stop'), 'idle')
+
+    def test_sleep_grace_expires_if_waiter_really_disappeared(self):
+        self.call(self.a)
+        self.assertEqual(self.call(self.a, 'stop'), 'wait')
+        self.rows[0].update(state='waiting')
+        with patch.object(inbox.time, 'time', return_value=10**11), \
+             patch.object(inbox.time, 'monotonic', return_value=10**10) as clock:
+            self.bridge.tick()
+            self.bridge.refresh()
+            self.assertEqual(self.rows[0]['state'], 'waiting')
+            clock.return_value += inbox.RECONNECT + 1
+            self.bridge.tick()
+            self.bridge.refresh()
+            self.assertEqual(self.rows[0]['state'], 'failed')
+
+    def test_same_hook_after_overnight_and_transient_outage(self):
+        event = dict(session_id=self.a, hook_event_name='Stop', cwd=self.home.name)
+        for agent in ('codex', 'claude'):
+            with self.subTest(agent=agent), patch.object(inbox, 'local', side_effect=['wait', OSError(), 'wake']) as call, \
+                 patch.object(inbox.time, 'monotonic', return_value=1) as clock, \
+                 patch.object(inbox.time, 'sleep', side_effect=lambda _: setattr(clock, 'return_value', 36 * 3600)), \
+                 patch('builtins.print') as output:
+                inbox.hook(agent, event)
+                self.assertEqual(call.call_count, 3)
+                for args in call.call_args_list:
+                    self.assertEqual(args.args[:3], (agent, self.a, 'stop'))
+                output.assert_called_once_with(inbox.json.dumps({'decision':'block', 'reason':inbox.WAKE}))
+
+    def test_heartbeat_survives_many_days_without_disk_writes(self):
+        self.call(self.a)
+        self.bridge.refresh()
+        before = self.bridge.db.total_changes
+        with patch.object(inbox.time, 'time', return_value=10**11), \
+             patch.object(inbox.time, 'monotonic', return_value=10**10) as clock:
+            for _ in range(3):
+                self.assertEqual(self.call(self.a, 'stop'), 'wait')
+                clock.return_value += 30
+                self.bridge.refresh()
+            self.assertEqual(self.bridge.db.total_changes, before)
+            self.rows[0].update(state='waiting')
+            self.bridge.refresh()
+            self.assertEqual(self.call(self.a, 'stop'), 'wake')

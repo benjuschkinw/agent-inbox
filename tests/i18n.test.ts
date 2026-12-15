@@ -98,7 +98,7 @@ describe("inbox page", () => {
     await postBulk({ [`text-${id}`]: "yes" });
     const html = await (await call("/inbox", { headers: await ownerHeaders() }, env2)).text();
     expect(html).toContain(`<span class="unread">1 answer not read yet</span> &middot; never checked`);
-    expect(html).toContain("Agents only pick up answers when they check themselves");
+    expect(html).toContain("The time shows when the agent last checked");
     await tool(t.token, "check_answers", {}, staticEnv(t));
     const read = await (await call("/inbox", { headers: await ownerHeaders() }, env2)).text();
     expect(read).toMatch(/last checked for answers (a few seconds ago|\d+ min ago)/);

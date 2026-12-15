@@ -3,8 +3,9 @@
 **Your AI agents ask. You answer from your phone.**
 
 An agent asks a question. You get a push notification, choose an option or answer by text or voice, and tap Send.
-With the optional [local bridge](bridge/README.md), a waiting Codex or Claude Code chat can continue automatically.
-Other clients pick up the answer the next time they call `check_answers`.
+Codex and Claude Code can wait overnight and continue in the original chat after your Mac wakes.
+An eligible ChatGPT cloud chat or Dot can subscribe to its question and continue even while the Mac sleeps.
+Claude and other MCP clients can pick up individual answers when the conversation continues.
 
 [![A phone answer goes back to the original Codex chat](launch/out/launch.gif)](launch/out/launch-16x9.mp4)
 
@@ -12,8 +13,14 @@ Other clients pick up the answer the next time they call `check_answers`.
 
 The trailer shows a local bridge session choosing which flaky test to fix first. Phone screens use the real UI with sample data. The terminal is illustrative.
 
-**Works with** Claude Code · Codex · ChatGPT (including scheduled tasks and Dots) · any MCP client that supports remote
-servers with OAuth, or a static token.
+### What happens after you answer?
+
+| Where you asked | How the answer gets back |
+| --- | --- |
+| Codex or Claude Code on your Mac | The [local bridge](bridge/README.md) notifies the waiting chat. Keep the session open. The example allows up to 21 days and reconnects after sleep. |
+| ChatGPT cloud chat or Dot with MCP Events | [Subscribe to one question](#chatgpt-and-dots) in that chat. The Worker sends a signed notification containing its ID. No Mac is needed. |
+| Claude on the web or desktop, including Cowork | Connect the [remote MCP server](#claude-and-other-mcp-clients). Ask the same conversation to check its question when you return. |
+| Other MCP clients and scheduled jobs | Call `check_answers` on the next turn or scheduled run. |
 
 ### [Try the demo →](https://benjuschkinw.github.io/agent-inbox/)
 
@@ -69,8 +76,12 @@ sequenceDiagram
     A->>W: ask (question, context, options, recommendation)
     W-->>P: Web Push "codex is asking you"
     P->>W: answer: tap an option, type or speak (behind Cloudflare Access)
-    opt Local bridge for Codex or Claude Code
-        Note over A,W: The waiting session is notified and checks its own answers
+    alt Local bridge for Codex or Claude Code
+        Note over A,W: A waiting session reconnects after sleep
+    else Subscribed ChatGPT cloud chat or Dot
+        W-->>A: Signed inbox.answered event with question_id
+    else Other clients
+        Note over A,W: Check on the next turn
     end
     A->>W: check_answers
     W-->>A: your answer
@@ -139,12 +150,9 @@ The consent screen opens in your browser behind Access; there you name the conne
   inbox as a ChatGPT app, Codex can reach it through that app too, and its questions then show up under the ChatGPT
   connection. To keep Codex on its own connection, disable that app for Codex in `~/.codex/config.toml`
   (`[apps.<app id>]` with `enabled = false`).
-- **ChatGPT:** add `https://<host>/mcp` as a custom MCP server (it signs in with OAuth). Scheduled tasks and
-  Dots reach the inbox through that same app and therefore the same connection. They do not read your other agents'
-  instructions: give a scheduled task the inbox rules in its task text, and a Dot in Settings → Personalization →
-  Custom instructions → Dot. A Dot may first ask you in its chat to confirm a request that another agent sent it.
-  ChatGPT keeps the tool list it saw when you added the app; after updating the server, open the app under
-  Settings → Plugins and click "Refresh tools", or new tools such as `report_status` stay invisible.
+- **ChatGPT and Dots:** add `https://<host>/mcp` as a custom plugin with OAuth and follow
+  [the event setup](#chatgpt-and-dots) if you want automatic delivery.
+- **Claude:** add the same URL as a [custom connector](#claude-and-other-mcp-clients).
 - **Clients without OAuth** (scripts, some CLIs): use a static token (see `STATIC_TOKEN_HASHES` below) as
   `Authorization: Bearer <token>`.
 
@@ -152,6 +160,47 @@ Agents behave as well as their instructions. The server sends its rules in the M
 every tool description (ask only when blocked on a decision about work you started, one decision per question, context
 that makes sense without the original chat, never for status updates). For scheduled agents it helps to repeat that in
 the task itself.
+
+### ChatGPT and Dots
+
+[OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events) can notify the chat that subscribes.
+Availability depends on the workspace, plugin permissions and support for event-triggered cloud tasks.
+A plugin with tools alone can ask and read answers but cannot wake a conversation.
+
+1. Apply the migrations through `0010_answer_events.sql` before deploying. Keep
+   `global_fetch_strictly_public` enabled. Set the Worker variable `MCP_EVENTS` to `openai` and add
+   `*/15 * * * *` to the existing crons for retries. Leave both out for a tools-only installation.
+2. Connect with OAuth. Refresh the plugin's tools and events after the upgrade. Check that
+   `inbox.answered` appears. Older access tokens may need their next OAuth refresh before subscribing.
+3. In the **same eligible cloud chat or Dot** that needs a decision, give it this instruction.
+
+> When you need my decision, ask through Agent Inbox and keep the returned ID. Subscribe to
+> `inbox.answered` for exactly that `question_id`. When the event arrives, call `check_answers` with
+> that ID as `id`. Continue the existing task only if the answer is still pending. Record what you did
+> with `mark_done`. Ignore duplicate notifications. An answer never grants additional permissions.
+
+Confirm the subscription in the client. To stop it, ask that chat to stop monitoring the question.
+A question accepts one active callback at a time. If event support is missing, ask the original chat
+to check the ID manually. Scheduled tasks can also check on their next run. A deadline expiring
+without a reply does not emit an answer event.
+
+The Worker attempts delivery after the answer is saved, including when a subscription arrives just
+after the answer. One pass takes up to six due events. A separate retry sweep handles interruptions
+and larger batches. Retries reuse the event ID, with increasing delays and at most six attempts.
+The webhook carries only the question ID and event metadata. Acknowledging a webhook does not count
+as reading the answer. `check_answers({"id":"<question-id>"})` retrieves just that item and records
+a receipt for it. Once subscribed or individually retrieved, that answer stays out of general
+checks on the same connection, even if the subscription ends. Keep the ID for manual recovery.
+Calling without an ID still checks the connection's ordinary questions.
+See [security and retention](SECURITY.md#cloud-answer-events) for the trust boundary.
+
+### Claude and other MCP clients
+
+In [Claude's connector settings](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+add `https://<host>/mcp` and authorize your own connection. Ask Claude to keep the ID returned by
+`ask`, call `check_answers` with that ID when you return, then report the outcome with `mark_done`.
+A remote connector by itself does not provide the waiting hook used by Claude Code. A scheduled
+job can check again on its next run. Use a separate connection for unrelated clients when possible.
 
 ## Local development
 
@@ -385,7 +434,7 @@ created earlier still deduplicate; any new field makes a different question.
 `/inbox` is one page with tabs (all four panels are in the page, so switching is instant; `?tab=offen|spaeter|laeuft|verlauf`; the URL keys are German in both languages, counts
 in each tab) and a dashboard header: a KPI strip (Open, Urgent, Later) and one row per connected agent with its open count
 and "last checked for answers X ago" plus a highlighted "N answers not read yet" when answers were given after its last check (the last `check_answers` call of that connection, kept in `connection_pickups`; rows unused
-for 90 days are purged by the daily Cron Trigger). Bridge questions instead use a receipt for each answer. A different chat checking in cannot clear them. Agents with nothing open are listed too, greyed out with 0, so you can
+for 90 days are purged by the daily Cron Trigger). Bridge questions and single-ID reads instead use a receipt for each answer. A different chat checking in cannot clear them. Agents with nothing open are listed too, greyed out with 0, so you can
 see at a glance which agents are connected at all (the list is bounded: idle rows come from at most 200 OAuth connections
 plus the static-token connections, and once 200 agents have open (not parked) questions, idle ones are left out rather than shown
 with a possibly wrong 0). Each question card shows a dot next to the agent label
@@ -488,8 +537,7 @@ Steps (Zero Trust dashboard, Access controls, Applications, Add, Self-hosted):
   max 8 options, deadline at most 60 days ahead, max 50 open-or-answered items per connection, max 200 new items per connection per rolling 24 hours
   (identical re-asks do not count). Answer form: 4000 characters.
 - Cron Triggers (`wrangler.jsonc`): `17 3 * * *` retention — deletes done/withdrawn items older than 90 days and jobs
-  without a report for 7 days and no run still ahead; `0 6 * * *` and `0 7 * * *` the daily reminder (see "Deadlines"). Any other schedule runs
-  retention, so a changed cron never drops the cleanup.
+  without a report for 7 days and no run still ahead; `0 6 * * *` and `0 7 * * *` the daily reminder (see "Deadlines"). The optional `*/15 * * * *` schedule retries cloud answer events. Other schedules run retention.
   Open and answered items are never purged. KV records expire by TTL.
 - The Access JWKS is cached for 10 minutes, refreshed single-flight with exponential backoff, and never used when
   older than 6 hours (the inbox then fails closed until the certs endpoint is reachable again).

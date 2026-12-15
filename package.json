@@ -1,6 +1,6 @@
 {
   "name": "agent-inbox",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -25,6 +25,6 @@
     "vitest": "^4.1.12",
     "wrangler": "^4.171.1"
   },
-  "description": "A human-in-the-loop inbox for AI agents: agents ask via MCP, you answer on your phone.",
+  "description": "Answer from your phone. Continue the original Codex or Claude Code chat, or subscribe from ChatGPT and Dots with MCP Events.",
   "license": "MIT"
 }

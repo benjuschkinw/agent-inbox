@@ -14,8 +14,9 @@ import {
   type Item,
 } from "./store";
 import { advanceDelivery, pending, validRoute } from "./delivery";
+import { catalog, dispatchAnswers, eventsEnabled, subscription } from "./events";
 import { notifyNewItem } from "./push";
-import { isItemId, JOB_STATES, LIMITS, validateAsk, validateClearStatus, validateMarkDone, validateNoArgs, validateReportStatus, validateWithdraw } from "./validate";
+import { isItemId, JOB_STATES, LIMITS, validateAsk, validateClearStatus, validateId, validateMarkDone, validateNoArgs, validateReportStatus, validateWithdraw } from "./validate";
 
 /**
  * Minimal MCP server over streamable HTTP, plain JSON responses only (no SSE, no sessions).
@@ -24,7 +25,7 @@ import { isItemId, JOB_STATES, LIMITS, validateAsk, validateClearStatus, validat
  * which makes modern clients fall back to the initialize handshake. GET/DELETE -> 405.
  */
 
-const SERVER_INFO = { name: "agent-inbox", version: "0.2.0" } as const;
+const SERVER_INFO = { name: "agent-inbox", version: "0.3.0" } as const;
 const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INFORMATION_ONLY =
@@ -94,10 +95,12 @@ const TOOLS = [
     name: "check_answers",
     title: "Check for answers",
     description:
-      "Read-only. Lists answers to your questions (answered, not yet done), your still-open questions and, separately, the expired ones (deadline passed, no answer possible any more). " +
+      "Read-only. For an inbox.answered event, pass its question_id as id to read only that question. Lists answers to your questions (answered, not yet done), your still-open questions and, separately, the expired ones (deadline passed, no answer possible any more). " +
       "Call mark_done once you have acted on an answer; for an expired question apply your if_no_answer fallback and withdraw it. " +
       INFORMATION_ONLY,
-    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      id: { type: "string", description: "Optional exact question id returned by ask. Omit for ordinary questions. Subscribed or individually retrieved answers require their id." },
+    } },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -289,6 +292,7 @@ export async function handleMcp(
   const method = msg.method as string;
   const params = msg.params;
 
+  const events = eventsEnabled(env, connection.connectionId);
   switch (method) {
     case "initialize": {
       const requested = (params as { protocolVersion?: unknown } | undefined)?.protocolVersion;
@@ -296,9 +300,10 @@ export async function handleMcp(
         typeof requested === "string" && SUPPORTED_VERSIONS.includes(requested) ? requested : (SUPPORTED_VERSIONS[0] as string);
       return rpcResult(id, {
         protocolVersion,
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: false }, ...(events ? { events: {} } : {}) },
         serverInfo: SERVER_INFO,
         instructions:
+          (events ? "For automatic continuation, subscribe in the asking chat to inbox.answered with question_id from ask when requested and supported. Fetch only that question via check_answers({id: question_id}). Handle a repeat event only once. " : "") +
           "Personal inbox of one human. Use ask only when you are blocked on a concrete decision about work the human started or asked for, then check_answers and mark_done. Never use ask for status updates, summaries, alerts or FYIs. One decision per ask; separate topics get separate asks. Set urgent only for real time pressure. " +
           "When a decision has a real time limit, set deadline (ISO 8601 with offset) and if_no_answer (what you will do without an answer); after the deadline the human can no longer answer, check_answers lists the question as expired, and you apply that fallback and withdraw it. " +
           "For long-running or recurring work, call report_status at the start and end of each run (state plus next run) so the human sees what runs in parallel; keep each job key stable, and clear_status when a job is discontinued. " +
@@ -310,6 +315,24 @@ export async function handleMcp(
       return rpcResult(id, {});
     case "tools/list":
       return rpcResult(id, { tools: TOOLS });
+    case "events/list":
+      return events ? rpcResult(id, catalog) : rpcError(id, -32601, "Method not found");
+    case "events/subscribe":
+    case "events/unsubscribe": {
+      if (!events) return rpcError(id, -32601, "Method not found");
+      const grant = (props as { inboxGrant?: unknown }).inboxGrant;
+      if (typeof grant !== "string" || !grant) return rpcError(id, -32602, "Refresh the OAuth connection before subscribing");
+      try {
+        const reply = await subscription(env, connection.connectionId, grant, params, method === "events/unsubscribe");
+        // Close the race where the human answered before subscription.
+        if ("result" in reply && method === "events/subscribe") {
+          waitUntil(dispatchAnswers(env, (params as { arguments: {question_id: string} }).arguments.question_id));
+        }
+        return json({ jsonrpc: "2.0", id, ...reply });
+      } catch {
+        return rpcError(id, -32603, "Subscription storage unavailable");
+      }
+    }
     case "inbox/pending":
       return rpcResult(id, await pending(env.DB, connection.connectionId));
     case "inbox/delivery": {
@@ -381,15 +404,20 @@ async function callTool(
       });
     }
     case "check_answers": {
-      const input = validateNoArgs(args);
-      if (!input.ok) return toolError(`Invalid input: ${input.error}`);
+      const input = validateId(args);
+      if (!input.ok && !validateNoArgs(args).ok) return toolError("Invalid input: pass a single question id or no arguments");
+      const only = input.ok ? input.value.id : null;
       // The inbox shows "zuletzt abgeholt" from this; bookkeeping must never block reading answers.
       // The timestamp is taken before the read: an answer stored after it stays "waiting" in the history
       // (an answer is never shown as picked up before it was read), and the marker is only written once the
       // read succeeded, so a failed read cannot count as a pickup.
       const pickedAt = Date.now();
-      const { answered, open, expired } = await listForConnection(env.DB, connection.connectionId, pickedAt, route);
-      if (!route) waitUntil(recordPickup(env.DB, { id: connection.connectionId, label: connection.label }, pickedAt).catch(() => console.warn("pickup: record failed")));
+      const { answered, open, expired } = await listForConnection(env.DB, connection.connectionId, pickedAt, route, only);
+      if (only && !route && answered.length) {
+        waitUntil(env.DB.prepare("UPDATE items SET delivery='received', delivery_at=? WHERE id=? AND connection_id=? AND route IS NULL AND status='answered' AND (delivery IS NULL OR delivery='waiting')")
+          .bind(pickedAt, only, connection.connectionId).run().catch(() => console.warn("Single pickup deferred")));
+      }
+      if (!route && !only) waitUntil(recordPickup(env.DB, { id: connection.connectionId, label: connection.label }, pickedAt).catch(() => console.warn("pickup: record failed")));
       const openItem = (i: Item) => ({
         id: i.id,
         question: i.question,

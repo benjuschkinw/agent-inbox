@@ -18,6 +18,7 @@ export default defineConfig({
           // Synthetic test configuration only. No real values anywhere in this repo.
           bindings: {
             TEST_MIGRATIONS: migrations,
+            MCP_EVENTS: "openai",
             PUBLIC_ORIGIN: "https://postfach.test",
             ACCESS_TEAM_DOMAIN: "test-team.cloudflareaccess.com",
             ACCESS_AUD: "test-audience-tag",

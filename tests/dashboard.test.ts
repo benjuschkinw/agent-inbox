@@ -720,7 +720,7 @@ describe("unread answers per agent", () => {
     await postBulk({ [`text-${id}`]: "ja", [`text-${id2}`]: "nein" });
     let head = headerOf(await page(a));
     expect(head).toContain(`${a.label}</span><span class="meta"><span class="unread">2 Antworten noch nicht gelesen</span> &middot; hat noch nie nachgesehen</span>`);
-    expect(head).toContain('id="agents-hint" hidden>Agenten holen Antworten nur ab, wenn sie selbst nachsehen');
+    expect(head).toContain('id="agents-hint" hidden>Die Zeit zeigt, wann der Agent zuletzt nachgesehen hat');
     expect(head).toContain('aria-describedby="agents-hint"');
     const v1 = await dashboardVersion(env as never);
 

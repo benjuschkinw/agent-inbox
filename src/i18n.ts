@@ -125,6 +125,7 @@ export interface Messages {
   lifeWaitingHtml(ago: string, late: boolean): string;
   delivery: Record<import("./store").Delivery, string>;
   lifePickedHtml(ago: string): string;
+  singlePickup: string;
 
   // jobs
   jobOverdue: string;
@@ -341,6 +342,7 @@ const de = {
     failed: "Chat konnte nicht fortgesetzt werden · im ursprünglichen Chat nachsehen",
     received: "Vom ursprünglichen Chat abgerufen · Ergebnis steht aus",
   },
+  singlePickup: "Antwort abgerufen · Ergebnis steht aus",
   lifePickedHtml: (ago) => `Abgeholt, Ergebnis steht aus &middot; Agent sah zuletzt ${ago} nach`,
 
   jobOverdue: "überfällig",
@@ -371,7 +373,7 @@ const de = {
   unreadAnswers: (n) => `${dePlural(n, "Antwort", "Antworten")} noch nicht gelesen`,
   neverCheckedAfterUnread: "hat noch nie nachgesehen",
   lastCheckedAfterUnread: (ago) => `sah zuletzt ${ago} nach`,
-  pickupHint: "Agenten holen Antworten nur ab, wenn sie selbst nachsehen – ChatGPT z. B. erst, wenn du dort im Chat weiterschreibst. Die lokale Bridge kann den ursprünglichen Chat automatisch benachrichtigen.",
+  pickupHint: "Die Zeit zeigt, wann der Agent zuletzt nachgesehen hat. Wartende lokale Chats und unterstützte ChatGPT-Chats oder Dots mit aktivem Abo können automatisch weiterarbeiten. Andere Agenten lesen deine Antwort beim nächsten Abruf.",
   tabOpen: "Offen",
   tabLater: "Später",
   tabRunning: "Läuft",
@@ -569,6 +571,7 @@ const en: Messages = {
     failed: "Could not resume · check the original chat",
     received: "Retrieved by the original chat · result pending",
   },
+  singlePickup: "Answer retrieved · result pending",
   lifePickedHtml: (ago) => `Picked up, result pending &middot; agent last checked ${ago}`,
 
   jobOverdue: "overdue",
@@ -599,7 +602,7 @@ const en: Messages = {
   unreadAnswers: (n) => `${enPlural(n, "answer", "answers")} not read yet`,
   neverCheckedAfterUnread: "never checked",
   lastCheckedAfterUnread: (ago) => `last checked ${ago}`,
-  pickupHint: "Agents only pick up answers when they check themselves – ChatGPT, for example, only when you continue that chat. The optional local bridge can notify the original chat.",
+  pickupHint: "The time shows when the agent last checked. Waiting local chats and supported ChatGPT chats or Dots with a subscription can continue automatically. Other agents read the answer on their next check.",
   tabOpen: "Open",
   tabLater: "Later",
   tabRunning: "Running",

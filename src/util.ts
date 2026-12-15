@@ -91,7 +91,7 @@ export function slugifyLabel(name: string): string {
  * while streaming (chunked bodies have no length). Invalid UTF-8 is rejected.
  */
 export async function readBoundedText(
-  request: Request,
+  request: Request | Response,
   maxBytes: number,
 ): Promise<{ ok: true; text: string } | { ok: false; status: 400 | 413 }> {
   const declared = request.headers.get("Content-Length");

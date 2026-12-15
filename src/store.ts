@@ -8,6 +8,7 @@ export type Delivery = "waiting" | "waking" | "received" | "failed";
 
 export interface Item {
   delivery?: Delivery | null;
+  singlePickup?: boolean;
   id: string;
   connectionId: string;
   label: string;
@@ -36,6 +37,7 @@ export interface Item {
 
 interface Row {
   delivery: Delivery | null;
+  single_pickup: number;
   id: string;
   connection_id: string;
   label: string;
@@ -60,7 +62,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, connection_id, label, question, context, options_json, recommendation, status, answer, result, created_at, answered_at, done_at, withdrawn_at, snoozed_at, urgent, tag, why, recommendation_reason, deadline_at, if_no_answer, delivery";
+  "id, connection_id, label, question, context, options_json, recommendation, status, answer, result, created_at, answered_at, done_at, withdrawn_at, snoozed_at, urgent, tag, why, recommendation_reason, deadline_at, if_no_answer, delivery, (route IS NULL AND delivery='received') AS single_pickup";
 
 /**
  * A question expires when its deadline passes while it is still open: no row is written, the state
@@ -84,6 +86,7 @@ function toItem(row: Row): Item {
   return {
     id: row.id,
     delivery: row.delivery,
+    singlePickup: row.single_pickup === 1,
     connectionId: row.connection_id,
     label: row.label,
     question: row.question,
@@ -208,15 +211,19 @@ export async function listForConnection(
   connectionId: string,
   now = Date.now(),
   route: string | null = null,
+  only: string | null = null,
 ): Promise<{ answered: Item[]; open: Item[]; expired: Item[] }> {
+  // An ID-scoped pickup or subscription reserves the item for explicit checks.
+  // Local sessions already have their own route and always see all its items.
+  const scope = "connection_id = ?1 AND route IS ?2 AND (id = ?3 OR (?3 IS NULL AND (route IS NOT NULL OR delivery IS NULL)))";
   const [answered, open] = await Promise.all([
     db
-      .prepare(`SELECT ${COLUMNS} FROM items WHERE connection_id = ?1 AND route IS ?2 AND status = 'answered' ORDER BY answered_at ASC, id ASC LIMIT 100`)
-      .bind(connectionId, route)
+      .prepare(`SELECT ${COLUMNS} FROM items WHERE ${scope} AND status = 'answered' ORDER BY answered_at ASC, id ASC LIMIT 100`)
+      .bind(connectionId, route, only)
       .all<Row>(),
     db
-      .prepare(`SELECT ${COLUMNS} FROM items WHERE connection_id = ?1 AND route IS ?2 AND status = 'open' ORDER BY created_at ASC, id ASC LIMIT 100`)
-      .bind(connectionId, route)
+      .prepare(`SELECT ${COLUMNS} FROM items WHERE ${scope} AND status = 'open' ORDER BY created_at ASC, id ASC LIMIT 100`)
+      .bind(connectionId, route, only)
       .all<Row>(),
   ]);
   const items = open.results.map(toItem);
