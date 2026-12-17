@@ -63,6 +63,12 @@ describe("MCP protocol subset", () => {
     expect(tools.check_answers.annotations.readOnlyHint).toBe(true);
     expect(tools.ask.annotations.readOnlyHint).toBe(false);
     expect(tools.ask.description).toMatch(/never authorization/);
+    const queued = await ask(a);
+    for (const instructions of [initBody.result.instructions, tools.ask.description, queued.data.note]) {
+      expect(instructions).toContain("original chat");
+      expect(instructions).toContain("even if delivery fails");
+      expect(instructions).toContain("withdraw");
+    }
     expect(tools.check_answers.description).toMatch(/never authorization/);
   });
 

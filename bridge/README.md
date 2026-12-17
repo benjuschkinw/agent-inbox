@@ -4,6 +4,19 @@ This optional companion is for a trusted, single-user Mac running Codex or Claud
 MCP connection still works independently. Only questions sent via **`inbox ask`** use this path. For ChatGPT and Dots see [cloud events](../README.md#chatgpt-and-dots).
 Ordinary remote MCP calls do not use the local hooks.
 
+Ask in the original chat. In an active conversation, keep it there. For background work, also
+show each mobile question verbatim on a separate line in the final reply, with the options and
+recommendation below it. A reference to the inbox alone leaves the user unable to decide in chat.
+If the user answers here, continue immediately and withdraw only that question's open copy by ID.
+If a mobile reply arrived too, check it and reconcile conflicts before acting once.
+
+On the first Stop after a new ask, the companion compares local line fingerprints and can ask the
+agent once to show a missing question. If it is still missing, the hook releases the chat instead
+of waiting overnight. The check cannot verify what the client actually rendered.
+No chat text is sent to the server for this check. Restarting the daemon clears the reminder.
+The host can still look busy during an overnight wait. Interrupt that wait to type in the same chat
+if your client queues new messages. This does not withdraw the question.
+
 ## What happens
 
 1. A SessionStart hook teaches the agent the local commands. The CLI reads the current session ID from
@@ -87,8 +100,8 @@ interrupting the turn, a client-specific timeout or restarting the Mac can end t
 Sleep alone needs no new chat. The Mac must wake, regain connectivity and still have the original
 session running. A deadline can expire while it sleeps.
 
-**Command permissions.** Use the absolute path to the installed client for `ask`, `check_answers`
-and `mark_done`. Verify with a disposable question in a new chat. If the shell needs approval,
+**Command permissions.** Use the absolute path to the installed client for `ask`, `check_answers`,
+`withdraw` and `mark_done`. Verify with a disposable question in a new chat. If the shell needs approval,
 limit permissions to those commands and the literal formatter used to pipe JSON. Review each
 side of the pipeline. Keep the usual approval policy for everything else. For example, on macOS
 replace `/absolute/path/inbox` in the following commands with your own trusted executable.
@@ -96,6 +109,7 @@ replace `/absolute/path/inbox` in the following commands with your own trusted e
 ```sh
 /usr/bin/printf '%s' '{"question":"Which draft?","context":"Choose a test draft.","options":["Blue","Green"]}' | /absolute/path/inbox ask
 /absolute/path/inbox check_answers
+/usr/bin/printf '%s' '{"id":"<open-id-resolved-in-chat>"}' | /absolute/path/inbox withdraw
 /usr/bin/printf '%s' '{"id":"<returned-id>","result":"Selected the blue draft."}' | /absolute/path/inbox mark_done
 ```
 
