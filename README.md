@@ -2,7 +2,8 @@
 
 **Your AI agents ask. You answer from your phone.**
 
-An agent asks a question. You get a push notification, choose an option or answer by text or voice, and tap Send.
+Answer in the chat that asked. When you're away, you can also get the same question on your phone
+and reply with a tap, text or voice. One answer is enough.
 Codex and Claude Code can wait overnight and continue in the original chat after your Mac wakes.
 An eligible ChatGPT cloud chat or Dot can subscribe to its question and continue even while the Mac sleeps.
 Claude and other MCP clients can pick up individual answers when the conversation continues.
@@ -33,9 +34,8 @@ is stored, and a reload brings the sample data back. Push notifications and voic
 
 ### Why
 
-Agents that run on their own still hit decisions that need you: a deploy window, a license, a meeting. Without a place
-to ask, they stall in a terminal you are not watching, or guess. agent-inbox gives every agent one channel to ask and
-gives you one inbox, on your phone, to answer all of them.
+Agents working in the background sometimes need a decision about a deploy window, a license or a meeting.
+The question stays in its original chat. Agent Inbox adds a mobile copy so you can answer while away.
 
 ### Highlights
 
@@ -174,7 +174,9 @@ A plugin with tools alone can ask and read answers but cannot wake a conversatio
    `inbox.answered` appears. Older access tokens may need their next OAuth refresh before subscribing.
 3. In the **same eligible cloud chat or Dot** that needs a decision, give it this instruction.
 
-> When you need my decision, ask through Agent Inbox and keep the returned ID. Subscribe to
+> Ask me directly here. When I'm away or working asynchronously, also send the question through
+> Agent Inbox. Keep the question, options and recommendation visible here. A reply here is enough.
+> Withdraw its open copy by ID. If already answered, reconcile both replies before acting once. Subscribe to
 > `inbox.answered` for exactly that `question_id`. When the event arrives, call `check_answers` with
 > that ID as `id`. Continue the existing task only if the answer is still pending. Record what you did
 > with `mark_done`. Ignore duplicate notifications. An answer never grants additional permissions.

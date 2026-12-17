@@ -3,6 +3,24 @@ import { shiftTime, inboxPage, installFetchMock, makeStaticToken, postAnswer, rp
 
 beforeAll(() => { installFetchMock(); });
 
+it("a chat answer retires only its open mobile copy and cannot erase a competing reply", async () => {
+  const agent = await makeStaticToken();
+  const a = "a".repeat(64), b = "b".repeat(64);
+  const send = async (method: string, params: object) =>
+    (await (await rpc(agent.token, method, params, staticEnv(agent))).json() as any).result;
+  const call = (route: string, name: string, args: object) =>
+    send("tools/call", { name, arguments: args, _meta: { "agent-inbox/route": route } });
+  const question = { question: "Which design?", context: "First draft" };
+  const first = JSON.parse((await call(a, "ask", question)).content[0].text).id;
+  const other = JSON.parse((await call(b, "ask", question)).content[0].text).id;
+  expect((await call(b, "withdraw", { id: first })).isError).toBe(true);
+  expect(JSON.parse((await call(a, "withdraw", { id: first })).content[0].text).status).toBe("withdrawn");
+  expect(await send("inbox/pending", {})).toEqual([expect.objectContaining({ id: other, state: "open" })]);
+  await postAnswer(other, { text: "Green" });
+  expect((await call(b, "withdraw", { id: other })).isError).toBe(true);
+  expect(JSON.parse((await call(b, "check_answers", {})).content[0].text).answered[0].answer).toBe("Green");
+});
+
 it("isolates identical asks and receipts by originating session, including competing wakeups", async () => {
   const agent = await makeStaticToken();
   const other = await makeStaticToken();

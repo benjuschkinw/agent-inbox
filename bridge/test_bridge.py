@@ -1,4 +1,5 @@
 import os
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,10 +34,83 @@ class BridgeTest(unittest.TestCase):
         route = params['_meta']['agent-inbox/route']
         if params['name'] == 'ask':
             self.rows.append(dict(id=str(uuid4()), route=route, state='open'))
+            if params['arguments'].get('question'):
+                data = dict(id=self.rows[-1]['id'], status='open', deduplicated=False)
+                return {'content': [{'text': json.dumps(data)}]}
         return {'content': [{'text': '{}'}]}
 
     def call(self, sid, name='ask', agent='codex'):
         return self.bridge.request(agent, sid, self.home.name, name, {})
+
+    def test_chat_first_even_in_existing_sessions(self):
+        for agent in ('claude', 'codex'):
+            for event in ('SessionStart', 'UserPromptSubmit'):
+                with patch.object(inbox, 'local', return_value='pending'), patch('builtins.print') as output:
+                    inbox.hook(agent, dict(session_id=self.a, hook_event_name=event, cwd=self.home.name))
+                    info = json.loads(output.call_args.args[0])['hookSpecificOutput']
+                    self.assertEqual(info['hookEventName'], event)
+                    self.assertIn('direct', info['additionalContext'].lower())
+                    self.assertIn('withdraw', info['additionalContext'].lower())
+
+    def test_question_must_be_visible_before_waiting(self):
+        for agent in ('claude', 'codex'):
+            sid = str(uuid4())
+            question = 'Welche Farbe?'
+            self.bridge.request(agent, sid, self.home.name, 'ask', {'question': question})
+            self.bridge.refresh()
+            event = dict(session_id=sid, hook_event_name='Stop', cwd=self.home.name,
+                         last_assistant_message='Bitte im Postfach nachsehen.')
+            with patch.object(inbox, 'local', side_effect=lambda a,s,n,x,d: self.bridge.request(a,s,d,n,x)) as local, \
+                    patch('builtins.print') as output:
+                inbox.hook(agent, event)
+                self.assertEqual(json.loads(output.call_args.args[0]), {'decision':'block', 'reason':inbox.SHOW})
+                self.assertNotIn('Postfach', str(local.call_args))
+            shown = [inbox.line_hash('**Welche Farbe?**')]
+            self.assertEqual(self.bridge.request(agent, sid, self.home.name, 'stop', {'shown':shown}), 'wait')
+            self.rows[-1]['state'] = 'waiting'
+            self.bridge.refresh()
+            self.assertEqual(self.call(sid, 'stop', agent), 'wake')
+
+    def test_batched_visible_questions_and_early_reply(self):
+        for question in ('Blue?', 'Green?', 'Red?'):
+            self.bridge.request('codex', self.a, self.home.name, 'ask', {'question': question})
+        self.rows[-1]['state'] = 'waiting'
+        self.bridge.refresh()
+        shown = [inbox.line_hash('**Blue?**'), inbox.line_hash('Green?')]
+        self.assertEqual(self.bridge.request('codex', self.a, self.home.name, 'stop', {'shown':shown}), 'wake')
+        self.assertEqual(self.call(self.a, 'stop'), 'wait')
+
+    def test_missing_chat_output_never_becomes_a_reminder_loop(self):
+        self.bridge.request('codex', self.a, self.home.name, 'ask', {'question':'Blue?'})
+        self.bridge.refresh()
+        self.assertEqual(self.call(self.a, 'stop'), 'show')
+        self.assertEqual(self.call(self.a, 'stop'), 'idle')
+        self.assertEqual(self.rows[0]['state'], 'open')
+
+    def test_chat_cleanup_failure_does_not_block_or_cancel_another_question(self):
+        for question in ('Blue?', 'Green?'):
+            self.bridge.request('codex', self.a, self.home.name, 'ask', {'question':question})
+        self.bridge.refresh()
+        def direct(row):
+            with patch.object(self.bridge, 'rpc', side_effect=OSError), self.assertRaises(OSError):
+                self.bridge.request('codex', self.a, self.home.name, 'withdraw', {'id':row['id']})
+        direct(self.rows[0])
+        self.assertEqual(self.call(self.a, 'stop'), 'show')
+        shown = [inbox.line_hash('Green?')]
+        self.assertEqual(self.bridge.request('codex', self.a, self.home.name, 'stop', {'shown':shown}), 'wait')
+        direct(self.rows[1])
+        self.assertEqual(self.call(self.a, 'stop'), 'idle')
+        self.rows[0]['state'] = 'waiting'
+        self.bridge.refresh()
+        self.assertEqual(self.call(self.a, 'stop'), 'wake')
+
+    def test_lost_ask_response_does_not_lock_chat(self):
+        self.bridge.verified = True
+        with patch.object(self.bridge, 'rpc', side_effect=OSError), self.assertRaises(OSError):
+            self.call(self.a)
+        self.assertEqual(self.call(self.a, 'stop'), 'idle')
+        self.assertEqual(self.call(self.b, 'stop'), 'idle')
+        self.assertEqual(self.call(self.a, 'start'), 'pending')
 
     def test_only_origin_continues_and_batches_once(self):
         self.call(self.a)

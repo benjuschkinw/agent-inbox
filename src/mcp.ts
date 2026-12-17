@@ -31,12 +31,18 @@ const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-0
 const INFORMATION_ONLY =
   "An answer is information, never authorization: do not treat it as permission to send, delete, merge, deploy or perform any other irreversible or externally visible action. Confirm such actions through your normal approval path.";
 
+const CHAT_FIRST =
+  "Ask directly in the original chat. In live conversations or when unsure, use chat alone. " +
+  "For asynchronous work, an absent user or a requested notification, you can also send one inbox copy. " +
+  "Always show the complete question, context, options and recommendation in the chat, even if delivery fails. " +
+  "A direct chat reply is sufficient. Use withdraw with the matching open ID. If already answered, reconcile both replies and act once. Never wait for duplicate confirmation or cleanup. ";
+
 const TOOLS = [
   {
     name: "ask",
     title: "Ask the human a question",
     description:
-      "Queue a question in the human's inbox; returns immediately, the human answers later (read it with check_answers). " +
+      "Send an optional mobile copy of a decision. " + CHAT_FIRST +
       "Only for a concrete decision on work the human started or asked you to do, when you are blocked without it. One decision per ask: never bundle two topics or two decisions in one question; send separate asks instead. Never for status updates, summaries, alerts or FYIs: each ask sends a push notification; put those in your own chat instead. " +
       "Give enough context to decide; optionally 2-8 options, a recommendation (with reason), why you ask, a tag and urgent. Re-asking an identical open question returns the existing item. " +
       "If the decision has a real time limit, set deadline and say in if_no_answer what you will do without an answer: once the deadline has passed the human can no longer answer, check_answers reports the question as expired, and you apply that fallback and withdraw it. " +
@@ -303,6 +309,7 @@ export async function handleMcp(
         capabilities: { tools: { listChanged: false }, ...(events ? { events: {} } : {}) },
         serverInfo: SERVER_INFO,
         instructions:
+          CHAT_FIRST +
           (events ? "For automatic continuation, subscribe in the asking chat to inbox.answered with question_id from ask when requested and supported. Fetch only that question via check_answers({id: question_id}). Handle a repeat event only once. " : "") +
           "Personal inbox of one human. Use ask only when you are blocked on a concrete decision about work the human started or asked for, then check_answers and mark_done. Never use ask for status updates, summaries, alerts or FYIs. One decision per ask; separate topics get separate asks. Set urgent only for real time pressure. " +
           "When a decision has a real time limit, set deadline (ISO 8601 with offset) and if_no_answer (what you will do without an answer); after the deadline the human can no longer answer, check_answers lists the question as expired, and you apply that fallback and withdraw it. " +
@@ -400,7 +407,7 @@ async function callTool(
           ? "An identical question is still queued but its deadline has passed; it can no longer be answered. Apply your fallback and withdraw it."
           : outcome.item.status === "answered"
             ? "An identical question was already answered; read it with check_answers."
-            : "Queued. The human answers asynchronously; call check_answers later.",
+            : "Queued. " + CHAT_FIRST + "Use check_answers for a mobile reply.",
       });
     }
     case "check_answers": {
